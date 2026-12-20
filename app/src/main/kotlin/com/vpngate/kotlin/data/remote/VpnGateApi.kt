@@ -15,7 +15,7 @@ class VpnGateApi(
     private val client: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
-        .followRedirects(false)
+        .followRedirects(true)
         .build()
 ) {
 
@@ -55,11 +55,22 @@ class VpnGateApi(
                 throw IOException("伺服器回應失敗：HTTP ${response.code}")
             }
             val body = response.body ?: throw IOException("伺服器回應內容為空")
-            if (body.contentLength() > MAX_CSV_BYTES) {
-                throw IOException("清單檔案超過安全大小限制")
+            // 串流讀取並累計上限（chunked 回應 contentLength 為 -1，不能只靠它）
+            val csv = body.byteStream().use { input ->
+                val buffer = java.io.ByteArrayOutputStream()
+                val chunk = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(chunk)
+                    if (read < 0) break
+                    total += read
+                    if (total > MAX_CSV_BYTES) {
+                        throw IOException("清單檔案超過安全大小限制")
+                    }
+                    buffer.write(chunk, 0, read)
+                }
+                buffer.toString(Charsets.UTF_8.name())
             }
-
-            val csv = body.string()
             val parsed = VpnGateCsvParser.parse(csv)
             if (parsed.isEmpty()) {
                 throw IOException("無法解析出任何有效的 VPNGate 節點")

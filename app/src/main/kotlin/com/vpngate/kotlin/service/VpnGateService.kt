@@ -59,6 +59,10 @@ class VpnGateService : VpnService(), IOpenVPNService {
     private var engineThread: Thread? = null
     private var connectWatchdog: Job? = null
 
+    // 連線世代編號：快速換節點時，舊引擎的遲到回呼不得污染新連線
+    @Volatile
+    private var connectGeneration = 0
+
     @Volatile
     private var activeServer: VpnServer? = null
 
@@ -145,6 +149,7 @@ class VpnGateService : VpnService(), IOpenVPNService {
         activeServer = server
         activeSettings = settings
         fatalHandledFor = null
+        val generation = ++connectGeneration
         userDisconnectRequested = false
         resetTunParameters()
 
@@ -159,7 +164,7 @@ class VpnGateService : VpnService(), IOpenVPNService {
                     text.contains("Session invalidated") ||
                     text.contains("AUTH_FAILED")
                 ) {
-                    onEngineFatal(server, text)
+                    if (generation == connectGeneration) onEngineFatal(server, text)
                 }
                 super.log(info)
             }
@@ -170,7 +175,7 @@ class VpnGateService : VpnService(), IOpenVPNService {
                 if (name == "DISCONNECTED" && !userDisconnectRequested &&
                     TunnelController.state.value is VpnConnectionState.Connected
                 ) {
-                    onEngineFatal(server, "連線中斷（$name）")
+                    if (generation == connectGeneration) onEngineFatal(server, "連線中斷（$name）")
                 }
                 super.event(event)
             }
@@ -188,7 +193,9 @@ class VpnGateService : VpnService(), IOpenVPNService {
         connectWatchdog?.cancel()
         connectWatchdog = serviceScope.launch {
             delay(CONNECT_TIMEOUT_MS)
-            if (TunnelController.state.value is VpnConnectionState.Connecting) {
+            if (generation == connectGeneration &&
+                TunnelController.state.value is VpnConnectionState.Connecting
+            ) {
                 Log.w(TAG, "OpenVPN 連線逾時，主動停止引擎")
                 runCatching { newEngine.stopVPN() }
                 TunnelController.updateState(
@@ -400,6 +407,10 @@ class VpnGateService : VpnService(), IOpenVPNService {
         Log.i(TAG, "OpenVPN 引擎狀態：$state")
         when (state) {
             ConnectionState.CONNECTED -> {
+                if (TunnelController.state.value !is VpnConnectionState.Connecting) {
+                    Log.i(TAG, "忽略遲到的 CONNECTED 回呼（目前狀態非 Connecting）")
+                    return
+                }
                 connectWatchdog?.cancel()
                 TunnelController.updateState(
                     VpnConnectionState.Connected(server, VpnProtocol.OPENVPN, System.currentTimeMillis())
@@ -434,6 +445,14 @@ class VpnGateService : VpnService(), IOpenVPNService {
 
     override fun openvpnStopped() {
         Log.i(TAG, "OpenVPN 引擎已停止")
+        val stateNow = TunnelController.state.value
+        if (stateNow is VpnConnectionState.Connecting ||
+            stateNow is VpnConnectionState.Connected
+        ) {
+            // 新連線已在進行，舊引擎的停止回呼不得關掉新 TUN / stopSelf
+            Log.i(TAG, "已有新連線進行中，忽略舊引擎停止清理")
+            return
+        }
         connectWatchdog?.cancel()
         engine = null
         engineThread = null

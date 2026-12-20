@@ -39,7 +39,15 @@ class VpnRepository(
             cachedServers = feed.servers
             lastFetchedAtMs = now
             withContext(Dispatchers.IO) {
-                runCatching { offlineCacheFile.writeText(feed.rawCsv, Charsets.UTF_8) }
+                runCatching {
+                        // 原子寫入：先寫暫存檔再 rename，避免中途被殺留下截斷 CSV
+                        val tmp = File(context.filesDir, "vpngate_cache.csv.tmp")
+                        tmp.writeText(feed.rawCsv, Charsets.UTF_8)
+                        if (!tmp.renameTo(offlineCacheFile)) {
+                            offlineCacheFile.writeText(feed.rawCsv, Charsets.UTF_8)
+                            tmp.delete()
+                        }
+                    }
             }
             return Result.success(feed.servers)
         }
@@ -57,6 +65,8 @@ class VpnRepository(
 
         if (diskFallback.isNotEmpty()) {
             cachedServers = diskFallback
+            // 記錄時間避免每次 refresh 都重打逾時的官方來源
+            lastFetchedAtMs = now
             return Result.success(diskFallback)
         }
 

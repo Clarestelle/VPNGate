@@ -24,7 +24,7 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.11.1"
+          gradle-version: "8.13"
 
       # 簽名 secrets（選填）：有設定時 debug 與 release 都用正式簽名；
       # 未設定時 debug 退回預設簽名、release 不簽名，建置照常進行

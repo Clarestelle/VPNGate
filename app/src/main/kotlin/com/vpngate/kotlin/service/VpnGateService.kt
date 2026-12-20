@@ -144,6 +144,7 @@ class VpnGateService : VpnService(), IOpenVPNService {
 
         activeServer = server
         activeSettings = settings
+        fatalHandledFor = null
         userDisconnectRequested = false
         resetTunParameters()
 

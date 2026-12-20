@@ -48,7 +48,7 @@ object TunnelController {
     // --- 自動切換下一個節點（failover）---
     // 連線失敗（Error）時，依序嘗試佇列中的下一個節點（同協定），
     // 最多嘗試 MAX_FAILOVER_ATTEMPTS 個；成功連上或使用者手動斷線即清空。
-    private const val MAX_FAILOVER_ATTEMPTS = 5
+    private const val MAX_FAILOVER_ATTEMPTS = 8
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var failoverQueue: ArrayDeque<VpnServer> = ArrayDeque()
     private var failoverProtocol: VpnProtocol = VpnProtocol.OPENVPN
@@ -83,8 +83,9 @@ object TunnelController {
                             failoverQueue.clear()
                         }
                     }
-                    // 連上後保留佇列：若之後斷線（Error），自動換下一個節點
-                    is VpnConnectionState.Connected -> failoverAttempts = 0
+                    // 連上後保留佇列供斷線時切換，但不重置次數，
+                    // 避免「連上幾秒就斷」無限循環換節點耗電耗流量
+                    is VpnConnectionState.Connected -> Unit
                     else -> Unit
                 }
             }

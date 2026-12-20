@@ -51,6 +51,10 @@ data class VpnUserSettings(
     }
 }
 
+private val IPV4_REGEX = Regex(
+    """^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$"""
+)
+
 class PreferencesRepository(private val context: Context) {
 
     val favoriteIds: Flow<Set<String>> = context.vpnDataStore.data.map { prefs ->
@@ -166,8 +170,11 @@ class PreferencesRepository(private val context: Context) {
 
     /** 與 UI 儲存共用的清理規則：去空白、空值回預設、MTU 夾範圍、模式白名單。 */
     private fun sanitize(updated: VpnUserSettings): VpnUserSettings = updated.copy(
-        primaryDns = updated.primaryDns.trim().ifEmpty { BuildConfig.DEFAULT_PRIMARY_DNS },
-        secondaryDns = updated.secondaryDns.trim().ifEmpty { BuildConfig.DEFAULT_SECONDARY_DNS },
+        // DNS 會被拼進 OpenVPN 設定檔，必須是合法 IP，防設定注入
+        primaryDns = updated.primaryDns.trim()
+            .takeIf { IPV4_REGEX.matches(it) } ?: BuildConfig.DEFAULT_PRIMARY_DNS,
+        secondaryDns = updated.secondaryDns.trim()
+            .takeIf { IPV4_REGEX.matches(it) } ?: BuildConfig.DEFAULT_SECONDARY_DNS,
         mirrorFeedUrl = updated.mirrorFeedUrl.trim(),
         mtuSize = updated.mtuSize.coerceIn(1280, 1450),
         appSplitMode = when (updated.appSplitMode) {

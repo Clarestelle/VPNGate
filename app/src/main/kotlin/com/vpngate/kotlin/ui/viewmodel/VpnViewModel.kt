@@ -157,6 +157,7 @@ class VpnViewModel(
     }
 
     fun refresh(force: Boolean = true) {
+        probeResults.value = emptyMap()
         viewModelScope.launch {
             isLoading.value = true
             errorMessage.value = null
@@ -186,6 +187,7 @@ class VpnViewModel(
         if (batch.isEmpty()) return
         viewModelScope.launch {
             isProbing.value = true
+            try {
             val semaphore = Semaphore(12)
             val results = batch.map { server ->
                 async(kotlinx.coroutines.Dispatchers.IO) {
@@ -206,7 +208,9 @@ class VpnViewModel(
                 }
             }.awaitAll().toMap()
             probeResults.value = probeResults.value + results
-            isProbing.value = false
+            } finally {
+                isProbing.value = false
+            }
         }
     }
 

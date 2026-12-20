@@ -85,7 +85,12 @@ object ProtocolAutoSelector {
             candidate.id in enabledIds && (candidate != VpnProtocol.L2TP_IPSEC || l2tpViable)
         }
 
-        val resolved = if (filtered.isNotEmpty()) filtered else listOf(VpnProtocol.OPENVPN)
+        // 目前只有 OpenVPN 有真實隧道引擎；SSTP/SoftEther 僅探測、
+        // L2TP 跳系統設定。AUTO 一律以 OpenVPN 為 primary，
+        // 否則 failover 會把次數全浪費在探測上、永遠連不上。
+        val resolved = (listOf(VpnProtocol.OPENVPN) + filtered)
+            .distinct()
+            .filter { it.id in enabledIds }
         return SelectionResult(
             primary = resolved.first(),
             fallbackOrder = resolved,

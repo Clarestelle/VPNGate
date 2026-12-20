@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
                             onFavoritesOnlyToggle = viewModel::onFavoritesOnlyToggle,
                             onStableOnlyToggle = viewModel::onStableOnlyToggle,
                             onRecentOnlyToggle = viewModel::onRecentOnlyToggle,
+                            onCheckExitIp = viewModel::checkExitIp,
                             onToggleFavorite = viewModel::toggleFavorite,
                             onRefresh = { viewModel.refresh(force = true) },
                             onServerClick = { viewModel.onSelectServer(it) },

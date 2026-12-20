@@ -45,7 +45,9 @@ data class VpnUiState(
     val connectionState: VpnConnectionState = VpnConnectionState.Disconnected,
     // 本地探測結果：serverId -> 連通延遲 ms；-1 表示從本地網路連不上
     val probeResults: Map<String, Long> = emptyMap(),
-    val isProbing: Boolean = false
+    val isProbing: Boolean = false,
+    val exitIp: String? = null,
+    val isCheckingExitIp: Boolean = false
 )
 
 class VpnViewModel(
@@ -65,6 +67,8 @@ class VpnViewModel(
     private val selectedServer = MutableStateFlow<VpnServer?>(null)
     private val probeResults = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val isProbing = MutableStateFlow(false)
+    private val exitIp = MutableStateFlow<String?>(null)
+    private val isCheckingExitIp = MutableStateFlow(false)
 
     private val filterState = combine(
         combine(searchQuery, selectedCountry, sortOption) { q, c, s -> Triple(q, c, s) },
@@ -85,7 +89,9 @@ class VpnViewModel(
         selectedServer,
         probeResults,
         isProbing,
-        repository.recentIds
+        repository.recentIds,
+        exitIp,
+        isCheckingExitIp
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val loading = values[0] as Boolean
@@ -103,6 +109,8 @@ class VpnViewModel(
         val probing = values[9] as Boolean
         @Suppress("UNCHECKED_CAST")
         val recents = values[10] as List<String>
+        val exitIpValue = values[11] as String?
+        val checkingExitIp = values[12] as Boolean
 
         val countries = servers.map { it.countryShort }.distinct().sorted()
         val query = filters.query.trim().lowercase()
@@ -154,7 +162,9 @@ class VpnViewModel(
             settings = settings,
             connectionState = conn,
             probeResults = probes,
-            isProbing = probing
+            isProbing = probing,
+            exitIp = exitIpValue,
+            isCheckingExitIp = checkingExitIp
         )
     }.stateIn(
         scope = viewModelScope,
@@ -191,6 +201,31 @@ class VpnViewModel(
     fun onTransportChange(filter: TransportFilter) { transportFilter.value = filter }
     fun onFavoritesOnlyToggle() { favoritesOnly.value = !favoritesOnly.value }
     fun onRecentOnlyToggle() { recentOnly.value = !recentOnly.value }
+
+    /** 查詢目前出口 IP，確認流量真的走 VPN（家庭線路出口）。 */
+    fun checkExitIp() {
+        if (isCheckingExitIp.value) return
+        viewModelScope.launch {
+            isCheckingExitIp.value = true
+            exitIp.value = null
+            val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                runCatching {
+                    val client = okhttp3.OkHttpClient.Builder()
+                        .connectTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                        .readTimeout(8, java.util.concurrent.TimeUnit.SECONDS)
+                        .build()
+                    val request = okhttp3.Request.Builder()
+                        .url("https://api.ipify.org")
+                        .build()
+                    client.newCall(request).execute().use { response ->
+                        response.body?.string()?.trim()
+                    }
+                }.getOrNull()
+            }
+            exitIp.value = result?.takeIf { it.isNotBlank() } ?: "查詢失敗"
+            isCheckingExitIp.value = false
+        }
+    }
     fun onStableOnlyToggle() { stableOnly.value = !stableOnly.value }
     fun onSelectServer(server: VpnServer?) { selectedServer.value = server }
 

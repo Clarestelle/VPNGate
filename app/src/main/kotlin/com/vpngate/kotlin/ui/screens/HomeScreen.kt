@@ -58,6 +58,7 @@ fun HomeScreen(
     onFavoritesOnlyToggle: () -> Unit,
     onStableOnlyToggle: () -> Unit,
     onRecentOnlyToggle: () -> Unit = {},
+    onCheckExitIp: () -> Unit = {},
     onToggleFavorite: (String) -> Unit,
     onRefresh: () -> Unit,
     onServerClick: (VpnServer) -> Unit,
@@ -86,7 +87,10 @@ fun HomeScreen(
         ) {
             ConnectionBanner(
                 state = state.connectionState,
-                onDisconnect = onDisconnectClick
+                onDisconnect = onDisconnectClick,
+                exitIp = state.exitIp,
+                isCheckingExitIp = state.isCheckingExitIp,
+                onCheckExitIp = onCheckExitIp
             )
 
             OutlinedTextField(
@@ -216,7 +220,10 @@ fun HomeScreen(
 @Composable
 private fun ConnectionBanner(
     state: VpnConnectionState,
-    onDisconnect: () -> Unit
+    onDisconnect: () -> Unit,
+    exitIp: String? = null,
+    isCheckingExitIp: Boolean = false,
+    onCheckExitIp: () -> Unit = {}
 ) {
     // 已連線時每秒更新已連線時長
     var nowMs by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
@@ -252,6 +259,17 @@ private fun ConnectionBanner(
             Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                 Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (state is VpnConnectionState.Connected) {
+                OutlinedButton(onClick = onCheckExitIp, enabled = !isCheckingExitIp) {
+                    Text(
+                        when {
+                            isCheckingExitIp -> "查詢中…"
+                            exitIp != null -> "出口 $exitIp"
+                            else -> "出口 IP"
+                        }
+                    )
+                }
             }
             if (showDisconnect) {
                 OutlinedButton(onClick = onDisconnect) { Text("中斷") }

@@ -558,7 +558,7 @@ class VpnGateService : VpnService(), IOpenVPNService {
         const val EXTRA_SERVER_IP = "extra_server_ip"
         const val EXTRA_SERVER_COUNTRY = "extra_server_country"
         private const val NOTIFICATION_ID = 1001
-        private const val CONNECT_TIMEOUT_MS = 45_000L
+        private const val CONNECT_TIMEOUT_MS = 25_000L
         private const val TAG = "VpnGateService"
     }
 }

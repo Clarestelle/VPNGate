@@ -54,7 +54,9 @@ fun HomeScreen(
     onCountryChange: (String) -> Unit,
     onSortChange: (SortOption) -> Unit,
     onTransportChange: (TransportFilter) -> Unit,
+    onProbeClick: () -> Unit,
     onFavoritesOnlyToggle: () -> Unit,
+    onStableOnlyToggle: () -> Unit,
     onToggleFavorite: (String) -> Unit,
     onRefresh: () -> Unit,
     onServerClick: (VpnServer) -> Unit,
@@ -110,6 +112,13 @@ fun HomeScreen(
                 }
                 item {
                     FilterChip(
+                        selected = state.stableOnly,
+                        onClick = onStableOnlyToggle,
+                        label = { Text("只看穩定 🏠") }
+                    )
+                }
+                item {
+                    FilterChip(
                         selected = state.selectedCountry == "ALL",
                         onClick = { onCountryChange("ALL") },
                         label = { Text("全部 (${state.allServers.size})") }
@@ -128,6 +137,13 @@ fun HomeScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                item {
+                    FilterChip(
+                        selected = state.isProbing,
+                        onClick = onProbeClick,
+                        label = { Text(if (state.isProbing) "探測中…" else "探測本地連通 📡") }
+                    )
+                }
                 items(TransportFilter.entries) { filter ->
                     FilterChip(
                         selected = state.transportFilter == filter,
@@ -175,6 +191,7 @@ fun HomeScreen(
                         items(state.filteredServers, key = { it.id }) { server ->
                             ServerRow(
                                 server = server,
+                                probeMs = state.probeResults[server.id],
                                 isFavorite = server.id in state.favoriteIds,
                                 onToggleFavorite = { onToggleFavorite(server.id) },
                                 onClick = { onServerClick(server) }
@@ -226,6 +243,7 @@ private fun ConnectionBanner(
 @Composable
 private fun ServerRow(
     server: VpnServer,
+    probeMs: Long?,
     isFavorite: Boolean,
     onToggleFavorite: () -> Unit,
     onClick: () -> Unit
@@ -251,7 +269,12 @@ private fun ServerRow(
             )
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "${server.formattedSpeed} · Ping ${server.formattedPing} · ${server.numVpnSessions} 連線 · ${server.formattedUptime}",
+                text = "穩定度 ${server.stabilityScore} · ${server.formattedSpeed} · Ping ${server.formattedPing} · ${server.numVpnSessions} 連線 · 上線 ${server.formattedUptime}" +
+                    when {
+                        probeMs == null -> ""
+                        probeMs < 0 -> " · 本地連不上 ✕"
+                        else -> " · 本地 ${probeMs}ms ✓"
+                    },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

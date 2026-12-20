@@ -105,6 +105,58 @@ data class VpnServer(
     val formattedPing: String
         get() = pingMs?.let { "${it} ms" } ?: "-"
 
+    /**
+     * 穩定度 0–100：給「想要真實家庭線路、能久連」的使用情境挑節點用。
+     * 上線時間（30）＋連線人數少（25）＋Ping（20）＋速度（15）＋VPNGate 評分（10）。
+     * 這是依公開清單欄位估算的相對品質，不是家庭／機房 IP 的判定。
+     */
+    val stabilityScore: Int
+        get() {
+            val uptimeHours = uptimeMs / 3_600_000L
+            val uptimePart = when {
+                uptimeHours >= 24 * 7 -> 30
+                uptimeHours >= 24 * 3 -> 25
+                uptimeHours >= 24 -> 20
+                uptimeHours >= 12 -> 15
+                uptimeHours >= 6 -> 10
+                uptimeHours >= 1 -> 5
+                else -> 0
+            }
+            val sessionsPart = when {
+                numVpnSessions <= 5 -> 25
+                numVpnSessions <= 15 -> 20
+                numVpnSessions <= 30 -> 15
+                numVpnSessions <= 60 -> 10
+                numVpnSessions <= 100 -> 5
+                else -> 0
+            }
+            val pingPart = when {
+                pingMs == null -> 0
+                pingMs <= 50 -> 20
+                pingMs <= 100 -> 16
+                pingMs <= 180 -> 12
+                pingMs <= 300 -> 8
+                pingMs <= 500 -> 4
+                else -> 0
+            }
+            val speedPart = when {
+                speedMbps >= 50 -> 15
+                speedMbps >= 20 -> 12
+                speedMbps >= 10 -> 9
+                speedMbps >= 5 -> 6
+                speedMbps >= 1 -> 3
+                else -> 0
+            }
+            // VPNGate score 跨度很大，用 log 壓縮，避免單一高分蓋過其他訊號。
+            val scorePart = (kotlin.math.log10((score.coerceAtLeast(0L) + 1).toDouble()) / 7.0 * 10)
+                .toInt().coerceIn(0, 10)
+            return (uptimePart + sessionsPart + pingPart + speedPart + scorePart).coerceIn(0, 100)
+        }
+
+    /** 快速篩選門檻：上線夠久、人不多、延遲與速度都還可以。 */
+    val isStableHomeLineCandidate: Boolean
+        get() = stabilityScore >= 70 && uptimeMs >= 24 * 3_600_000L && numVpnSessions <= 30
+
     val formattedUptime: String
         get() {
             val totalMinutes = uptimeMs / 60_000L
@@ -147,6 +199,7 @@ enum class TransportFilter(val label: String) {
 }
 
 enum class SortOption(val label: String) {
+    STABILITY("穩定優先"),
     SCORE("評分優先"),
     SPEED("速度最快"),
     PING("延遲最低"),

@@ -17,7 +17,13 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import java.net.InetSocketAddress
+import java.net.Socket
 
 data class VpnUiState(
     val isLoading: Boolean = false,
@@ -27,13 +33,17 @@ data class VpnUiState(
     val countries: List<String> = emptyList(),
     val searchQuery: String = "",
     val selectedCountry: String = "ALL",
-    val sortOption: SortOption = SortOption.SCORE,
+    val sortOption: SortOption = SortOption.STABILITY,
     val transportFilter: TransportFilter = TransportFilter.ALL,
     val favoritesOnly: Boolean = false,
+    val stableOnly: Boolean = false,
     val favoriteIds: Set<String> = emptySet(),
     val selectedServer: VpnServer? = null,
     val settings: VpnUserSettings = VpnUserSettings(),
-    val connectionState: VpnConnectionState = VpnConnectionState.Disconnected
+    val connectionState: VpnConnectionState = VpnConnectionState.Disconnected,
+    // 本地探測結果：serverId -> 連通延遲 ms；-1 表示從本地網路連不上
+    val probeResults: Map<String, Long> = emptyMap(),
+    val isProbing: Boolean = false
 )
 
 class VpnViewModel(
@@ -45,19 +55,30 @@ class VpnViewModel(
     private val allServers = MutableStateFlow<List<VpnServer>>(emptyList())
     private val searchQuery = MutableStateFlow("")
     private val selectedCountry = MutableStateFlow("ALL")
-    private val sortOption = MutableStateFlow(SortOption.SCORE)
+    private val sortOption = MutableStateFlow(SortOption.STABILITY)
     private val transportFilter = MutableStateFlow(TransportFilter.ALL)
     private val favoritesOnly = MutableStateFlow(false)
+    private val stableOnly = MutableStateFlow(false)
     private val selectedServer = MutableStateFlow<VpnServer?>(null)
+    private val probeResults = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val isProbing = MutableStateFlow(false)
 
     private val filterState = combine(
         searchQuery,
         selectedCountry,
         sortOption,
         favoritesOnly,
-        transportFilter
-    ) { query, country, sort, favOnly, transport ->
-        FilterParams(query, country, sort, favOnly, transport)
+        transportFilter,
+        stableOnly
+    ) { values ->
+        FilterParams(
+            query = values[0] as String,
+            country = values[1] as String,
+            sort = values[2] as SortOption,
+            favOnly = values[3] as Boolean,
+            transport = values[4] as TransportFilter,
+            stableOnly = values[5] as Boolean
+        )
     }
 
     val uiState: StateFlow<VpnUiState> = combine(
@@ -68,7 +89,9 @@ class VpnViewModel(
         repository.favoriteIds,
         repository.settings,
         TunnelController.state,
-        selectedServer
+        selectedServer,
+        probeResults,
+        isProbing
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val loading = values[0] as Boolean
@@ -81,12 +104,16 @@ class VpnViewModel(
         val settings = values[5] as VpnUserSettings
         val conn = values[6] as VpnConnectionState
         val selected = values[7] as VpnServer?
+        @Suppress("UNCHECKED_CAST")
+        val probes = values[8] as Map<String, Long>
+        val probing = values[9] as Boolean
 
         val countries = servers.map { it.countryShort }.distinct().sorted()
         val query = filters.query.trim().lowercase()
 
         val filtered = servers.asSequence()
             .filter { !filters.favOnly || it.id in favorites }
+            .filter { !filters.stableOnly || it.isStableHomeLineCandidate }
             .filter { filters.transport.matches(it.summary.proto) }
             .filter { filters.country == "ALL" || it.countryShort == filters.country }
             .filter {
@@ -98,6 +125,11 @@ class VpnViewModel(
             }
             .let { seq ->
                 when (filters.sort) {
+                    SortOption.STABILITY -> seq.sortedWith(
+                        compareByDescending<VpnServer> { it.stabilityScore }
+                            .thenByDescending { it.uptimeMs }
+                            .thenBy { it.numVpnSessions }
+                    )
                     SortOption.SCORE -> seq.sortedByDescending { it.score }
                     SortOption.SPEED -> seq.sortedByDescending { it.speedBps }
                     SortOption.PING -> seq.sortedBy { it.pingMs ?: Int.MAX_VALUE }
@@ -117,10 +149,13 @@ class VpnViewModel(
             sortOption = filters.sort,
             transportFilter = filters.transport,
             favoritesOnly = filters.favOnly,
+            stableOnly = filters.stableOnly,
             favoriteIds = favorites,
             selectedServer = selected,
             settings = settings,
-            connectionState = conn
+            connectionState = conn,
+            probeResults = probes,
+            isProbing = probing
         )
     }.stateIn(
         scope = viewModelScope,
@@ -148,19 +183,60 @@ class VpnViewModel(
     fun onSortChange(option: SortOption) { sortOption.value = option }
     fun onTransportChange(filter: TransportFilter) { transportFilter.value = filter }
     fun onFavoritesOnlyToggle() { favoritesOnly.value = !favoritesOnly.value }
+    fun onStableOnlyToggle() { stableOnly.value = !stableOnly.value }
     fun onSelectServer(server: VpnServer?) { selectedServer.value = server }
 
-    /** 連線指定節點；失敗時自動切換下一個（同國家優先，依評分排序）。 */
+    /** 連線指定節點；失敗時自動切換下一個（同國家優先，依穩定度排序，減少頻繁斷線）。 */
+    /**
+     * 從本地網路實際探測節點連通性：對節點 IP 的 OpenVPN port 做 TCP 連線
+     * （UDP 節點改探 443，僅作連通參考）。穩定度再高，本地連不上也沒用。
+     */
+    fun probeLocalReachability(targets: List<VpnServer>) {
+        if (isProbing.value) return
+        val batch = targets.take(40)
+        if (batch.isEmpty()) return
+        viewModelScope.launch {
+            isProbing.value = true
+            val semaphore = Semaphore(12)
+            val results = batch.map { server ->
+                async(kotlinx.coroutines.Dispatchers.IO) {
+                    semaphore.withPermit {
+                        val port = if (server.summary.proto.startsWith("TCP")) {
+                            server.summary.remotePort ?: 443
+                        } else {
+                            443
+                        }
+                        val started = System.currentTimeMillis()
+                        val ok = runCatching {
+                            Socket().use { socket ->
+                                socket.connect(InetSocketAddress(server.ip, port), 3_000)
+                            }
+                        }.isSuccess
+                        server.id to if (ok) System.currentTimeMillis() - started else -1L
+                    }
+                }
+            }.awaitAll().toMap()
+            probeResults.value = probeResults.value + results
+            isProbing.value = false
+        }
+    }
+
     fun connect(context: Context, server: VpnServer, protocol: VpnProtocol) {
         val pool = allServers.value.filter {
             it.id != server.id &&
                 (protocol != VpnProtocol.OPENVPN ||
                     it.summary.proto.startsWith(server.summary.proto.take(3)))
         }
-        val candidates = pool.filter { it.countryShort == server.countryShort }
-            .sortedByDescending { it.score } +
+        val probes = probeResults.value
+        fun reachableFirst(list: List<VpnServer>) = list.sortedWith(
+            compareByDescending<VpnServer> { (probes[it.id] ?: 0L) > 0L }
+                .thenByDescending { it.stabilityScore }
+        )
+        val candidates = reachableFirst(
+            pool.filter { it.countryShort == server.countryShort }
+        ) + reachableFirst(
             pool.filter { it.countryShort != server.countryShort }
-                .sortedByDescending { it.score }
+        )
         TunnelController.requestConnectWithFailover(context, server, protocol, candidates)
     }
 
@@ -181,7 +257,8 @@ class VpnViewModel(
         val country: String,
         val sort: SortOption,
         val favOnly: Boolean,
-        val transport: TransportFilter
+        val transport: TransportFilter,
+        val stableOnly: Boolean
     )
 
     class Factory(private val repository: VpnRepository) : ViewModelProvider.Factory {

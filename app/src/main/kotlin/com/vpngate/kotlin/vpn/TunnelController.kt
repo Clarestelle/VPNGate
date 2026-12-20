@@ -83,7 +83,8 @@ object TunnelController {
                             failoverQueue.clear()
                         }
                     }
-                    is VpnConnectionState.Connected -> failoverQueue.clear()
+                    // 連上後保留佇列：若之後斷線（Error），自動換下一個節點
+                    is VpnConnectionState.Connected -> failoverAttempts = 0
                     else -> Unit
                 }
             }

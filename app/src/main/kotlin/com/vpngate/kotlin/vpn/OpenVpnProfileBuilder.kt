@@ -63,16 +63,21 @@ object OpenVpnProfileBuilder {
             appendLine("# 由 VPNGate Kotlin 自動附加之效能與穩定性選項")
             appendLine("data-ciphers AES-256-GCM:AES-128-GCM:AES-128-CBC")
             appendLine("tun-mtu $safeMtu")
-            appendLine("mssfix ${(safeMtu - 40).coerceAtLeast(1200)}")
-            appendLine("sndbuf 0")
-            appendLine("rcvbuf 0")
+            appendLine("mssfix ${(safeMtu - 60).coerceAtLeast(1200)}")
+            // TCP 傳輸時關閉 Nagle 延遲，避免小封包被攢批造成卡頓
+            if (rawConfig.lineSequence().any {
+                    it.trim().lowercase().startsWith("proto tcp")
+                }
+            ) {
+                appendLine("tcp-nodelay")
+            }
             appendLine("dhcp-option DNS ${settings.primaryDns}")
             appendLine("dhcp-option DNS ${settings.secondaryDns}")
             if (settings.blockIpv6Leak) {
                 appendLine("block-ipv6")
             }
             if (settings.autoReconnect) {
-                appendLine("keepalive 10 45")
+                appendLine("keepalive 10 120")
                 appendLine("resolv-retry infinite")
             }
         }

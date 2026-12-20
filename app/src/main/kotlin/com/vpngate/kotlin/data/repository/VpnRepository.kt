@@ -21,6 +21,9 @@ class VpnRepository(
     private var lastFetchedAtMs: Long = 0L
 
     val favoriteIds: Flow<Set<String>> = preferences.favoriteIds
+    val recentIds: Flow<List<String>> = preferences.recentIds
+
+    suspend fun recordRecent(serverId: String) = preferences.recordRecent(serverId)
     val settings: Flow<VpnUserSettings> = preferences.settings
 
     private val offlineCacheFile: File

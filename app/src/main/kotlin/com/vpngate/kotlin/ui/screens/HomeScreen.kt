@@ -57,6 +57,7 @@ fun HomeScreen(
     onProbeClick: () -> Unit,
     onFavoritesOnlyToggle: () -> Unit,
     onStableOnlyToggle: () -> Unit,
+    onRecentOnlyToggle: () -> Unit = {},
     onToggleFavorite: (String) -> Unit,
     onRefresh: () -> Unit,
     onServerClick: (VpnServer) -> Unit,
@@ -108,6 +109,13 @@ fun HomeScreen(
                         selected = state.favoritesOnly,
                         onClick = onFavoritesOnlyToggle,
                         label = { Text("收藏") }
+                    )
+                }
+                item {
+                    FilterChip(
+                        selected = state.recentOnly,
+                        onClick = onRecentOnlyToggle,
+                        label = { Text("最近使用 🕘") }
                     )
                 }
                 item {

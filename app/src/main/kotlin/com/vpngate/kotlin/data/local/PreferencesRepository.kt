@@ -61,6 +61,20 @@ class PreferencesRepository(private val context: Context) {
         prefs[KEY_FAVORITES] ?: emptySet()
     }
 
+    /** 最近成功連線的節點 id（新到舊，最多 10 個），逗號分隔保存順序。 */
+    val recentIds: Flow<List<String>> = context.vpnDataStore.data.map { prefs ->
+        prefs[KEY_RECENT]?.split(",")?.filter { it.isNotBlank() } ?: emptyList()
+    }
+
+    suspend fun recordRecent(serverId: String) {
+        context.vpnDataStore.edit { prefs ->
+            val current = prefs[KEY_RECENT]?.split(",")?.filter { it.isNotBlank() }
+                ?: emptyList()
+            prefs[KEY_RECENT] = (listOf(serverId) + current.filter { it != serverId })
+                .take(10).joinToString(",")
+        }
+    }
+
     val settings: Flow<VpnUserSettings> = context.vpnDataStore.data.map { prefs ->
         val defaultPackages = VpnUserSettings.parseDefaultPackages(BuildConfig.DEFAULT_APP_SPLIT_PACKAGES)
         VpnUserSettings(
@@ -215,6 +229,7 @@ class PreferencesRepository(private val context: Context) {
         private val VALID_SPLIT_MODES = setOf("bypass_cn", "lan_bypass", "global")
 
         private val KEY_FAVORITES = stringSetPreferencesKey("favorite_server_ids")
+        private val KEY_RECENT = stringPreferencesKey("recent_server_ids")
         private val KEY_PRIMARY_DNS = stringPreferencesKey("primary_dns")
         private val KEY_SECONDARY_DNS = stringPreferencesKey("secondary_dns")
         private val KEY_PROTOCOL = stringPreferencesKey("preferred_protocol")

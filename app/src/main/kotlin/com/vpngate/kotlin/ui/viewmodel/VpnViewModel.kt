@@ -36,6 +36,8 @@ data class VpnUiState(
     val sortOption: SortOption = SortOption.STABILITY,
     val transportFilter: TransportFilter = TransportFilter.ALL,
     val favoritesOnly: Boolean = false,
+    val recentOnly: Boolean = false,
+    val recentIds: List<String> = emptyList(),
     val stableOnly: Boolean = false,
     val favoriteIds: Set<String> = emptySet(),
     val selectedServer: VpnServer? = null,
@@ -59,15 +61,17 @@ class VpnViewModel(
     private val transportFilter = MutableStateFlow(TransportFilter.ALL)
     private val favoritesOnly = MutableStateFlow(false)
     private val stableOnly = MutableStateFlow(false)
+    private val recentOnly = MutableStateFlow(false)
     private val selectedServer = MutableStateFlow<VpnServer?>(null)
     private val probeResults = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val isProbing = MutableStateFlow(false)
 
     private val filterState = combine(
         combine(searchQuery, selectedCountry, sortOption) { q, c, s -> Triple(q, c, s) },
-        combine(favoritesOnly, transportFilter, stableOnly) { f, t, st -> Triple(f, t, st) }
-    ) { (query, country, sort), (favOnly, transport, stable) ->
-        FilterParams(query, country, sort, favOnly, transport, stable)
+        combine(favoritesOnly, transportFilter, stableOnly) { f, t, st -> Triple(f, t, st) },
+        recentOnly
+    ) { (query, country, sort), (favOnly, transport, stable), recent ->
+        FilterParams(query, country, sort, favOnly, transport, stable, recent)
     }
 
     val uiState: StateFlow<VpnUiState> = combine(
@@ -80,7 +84,8 @@ class VpnViewModel(
         TunnelController.state,
         selectedServer,
         probeResults,
-        isProbing
+        isProbing,
+        repository.recentIds
     ) { values ->
         @Suppress("UNCHECKED_CAST")
         val loading = values[0] as Boolean
@@ -96,12 +101,15 @@ class VpnViewModel(
         @Suppress("UNCHECKED_CAST")
         val probes = values[8] as Map<String, Long>
         val probing = values[9] as Boolean
+        @Suppress("UNCHECKED_CAST")
+        val recents = values[10] as List<String>
 
         val countries = servers.map { it.countryShort }.distinct().sorted()
         val query = filters.query.trim().lowercase()
 
         val filtered = servers.asSequence()
             .filter { !filters.favOnly || it.id in favorites }
+            .filter { !filters.recentOnly || it.id in recents }
             .filter { !filters.stableOnly || it.isStableHomeLineCandidate }
             .filter { filters.transport.matches(it.summary.proto) }
             .filter { filters.country == "ALL" || it.countryShort == filters.country }
@@ -138,6 +146,8 @@ class VpnViewModel(
             sortOption = filters.sort,
             transportFilter = filters.transport,
             favoritesOnly = filters.favOnly,
+            recentOnly = filters.recentOnly,
+            recentIds = recents,
             stableOnly = filters.stableOnly,
             favoriteIds = favorites,
             selectedServer = selected,
@@ -154,6 +164,13 @@ class VpnViewModel(
 
     init {
         refresh(force = false)
+        viewModelScope.launch {
+            TunnelController.state.collect { state ->
+                if (state is VpnConnectionState.Connected) {
+                    repository.recordRecent(state.server.id)
+                }
+            }
+        }
     }
 
     fun refresh(force: Boolean = true) {
@@ -173,6 +190,7 @@ class VpnViewModel(
     fun onSortChange(option: SortOption) { sortOption.value = option }
     fun onTransportChange(filter: TransportFilter) { transportFilter.value = filter }
     fun onFavoritesOnlyToggle() { favoritesOnly.value = !favoritesOnly.value }
+    fun onRecentOnlyToggle() { recentOnly.value = !recentOnly.value }
     fun onStableOnlyToggle() { stableOnly.value = !stableOnly.value }
     fun onSelectServer(server: VpnServer?) { selectedServer.value = server }
 
@@ -260,7 +278,8 @@ class VpnViewModel(
         val sort: SortOption,
         val favOnly: Boolean,
         val transport: TransportFilter,
-        val stableOnly: Boolean
+        val stableOnly: Boolean,
+        val recentOnly: Boolean
     )
 
     class Factory(private val repository: VpnRepository) : ViewModelProvider.Factory {

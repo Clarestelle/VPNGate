@@ -112,6 +112,7 @@ class MainActivity : ComponentActivity() {
                             onProbeClick = { viewModel.probeLocalReachability(uiState.filteredServers) },
                             onFavoritesOnlyToggle = viewModel::onFavoritesOnlyToggle,
                             onStableOnlyToggle = viewModel::onStableOnlyToggle,
+                            onRecentOnlyToggle = viewModel::onRecentOnlyToggle,
                             onToggleFavorite = viewModel::toggleFavorite,
                             onRefresh = { viewModel.refresh(force = true) },
                             onServerClick = { viewModel.onSelectServer(it) },

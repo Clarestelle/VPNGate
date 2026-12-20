@@ -149,6 +149,10 @@ class VpnViewModel(
         viewModelScope.launch { repository.updateSettings(settings) }
     }
 
+    suspend fun exportSettingsJson(): String = repository.exportSettingsJson()
+
+    suspend fun importSettingsJson(raw: String): Result<Unit> = repository.importSettingsJson(raw)
+
     private data class FilterParams(
         val query: String,
         val country: String,

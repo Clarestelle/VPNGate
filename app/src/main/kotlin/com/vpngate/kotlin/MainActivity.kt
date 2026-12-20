@@ -141,6 +141,8 @@ class MainActivity : ComponentActivity() {
                             current = uiState.settings,
                             onSave = viewModel::updateSettings,
                             onOpenAppSplit = { navController.navigate("app_split") },
+                            onExportSettingsJson = viewModel::exportSettingsJson,
+                            onImportSettingsJson = viewModel::importSettingsJson,
                             onBack = { navController.popBackStack() }
                         )
                     }

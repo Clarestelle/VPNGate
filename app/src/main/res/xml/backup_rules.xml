@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Auto Backup 規則（Android 11 / API 30 以下使用；API 31+ 見 data_extraction_rules.xml）
+
+  只備份使用者設定與收藏節點所在的 DataStore 檔案，讓換機 / 重裝後設定不遺失。
+  以下資料刻意不備份：
+  - filesDir/vpngate_cache.csv：節點清單離線快取，重新連網即可取得，備份只是浪費配額。
+  - cacheDir/ovpn/、cacheDir/profiles/：匯出的連線設定檔，內含憑證與金鑰，
+    不應進入雲端備份（且 cacheDir 本來就不在 Auto Backup 範圍內）。
+-->
+<full-backup-content>
+    <include
+        domain="file"
+        path="datastore/vpngate_prefs.preferences_pb" />
+    <exclude
+        domain="file"
+        path="vpngate_cache.csv" />
+</full-backup-content>

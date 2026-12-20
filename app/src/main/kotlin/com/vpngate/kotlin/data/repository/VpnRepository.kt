@@ -67,6 +67,10 @@ class VpnRepository(
 
     suspend fun updateSettings(settings: VpnUserSettings) = preferences.updateSettings(settings)
 
+    suspend fun exportSettingsJson(): String = preferences.exportSettingsJson()
+
+    suspend fun importSettingsJson(raw: String): Result<Unit> = preferences.importSettingsJson(raw)
+
     companion object {
         private const val CACHE_TTL_MS = 5 * 60 * 1000L
     }

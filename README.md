@@ -42,8 +42,14 @@
 - **MS-SSTP**：內建 `SstpTunnelClient.kt` 支援 TLS 443 握手探測與 `SSTP_DUPLEX_POST` 通道骨架，並可匯出 `.pbk` 設定檔供客戶端使用。
 - **SoftEther VPN**：內建 `SoftEtherSslClient.kt` 支援多埠（443 → 992 → 5555）SSL-VPN 連線探測與 `POST /vpnsvc/connect.cgi` 握手骨架，並可匯出標準 `.vpn` 設定檔。
 
+## 資料保存
+- **使用者設定與收藏節點**：保存在 DataStore（`filesDir/datastore/vpngate_prefs.preferences_pb`），App 更新不遺失；檔案損壞時自動以預設值重建，不會崩潰。
+- **系統備份（Auto Backup）**：`allowBackup="true"`，備份規則（`res/xml/backup_rules.xml`、`res/xml/data_extraction_rules.xml`）只備份上述 DataStore 檔案，換機 / 重裝登入同一 Google 帳號可自動還原設定與收藏。
+- **刻意不備份**：節點清單離線快取 `filesDir/vpngate_cache.csv`（連網即可重新取得），以及 `cacheDir/ovpn/`、`cacheDir/profiles/` 的匯出設定檔（內含憑證與金鑰，不進雲端備份）。
+- **手動匯出 / 匯入**：設定頁「匯出設定 / 匯入設定」可把全部設定與收藏節點存成 JSON 檔（不含設定檔與憑證），換機或重裝後匯入即可還原；匯入會覆蓋目前設定與收藏，並經過與儲存設定相同的驗證。
+
 ## 安全實作重點
-- `android:usesCleartextTraffic="false"` 強制 HTTPS，`android:allowBackup="false"` 防止快取外洩。
+- `android:usesCleartextTraffic="false"` 強制 HTTPS；Auto Backup 僅備份設定與收藏，含憑證的設定檔與快取一律排除（見「資料保存」）。
 - `VpnGateService` 設定 `android:exported="false"` 並限定 `android.permission.BIND_VPN_SERVICE`。
 - 所有設定檔（`.ovpn` / `.pbk` / `.vpn` / `_l2tp.txt`）寫入前均嚴格清理檔名並限制於 `cacheDir/ovpn/` 與 `cacheDir/profiles/`，阻擋路徑穿越。
 

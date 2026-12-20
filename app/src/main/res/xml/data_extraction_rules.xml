@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  資料擷取規則（Android 12 / API 31 以上使用；API 30 以下見 backup_rules.xml）
+
+  雲端備份與裝置對裝置轉移都只帶使用者設定與收藏節點所在的 DataStore 檔案。
+  以下資料刻意不備份 / 不轉移：
+  - filesDir/vpngate_cache.csv：節點清單離線快取，重新連網即可取得。
+  - cacheDir/ovpn/、cacheDir/profiles/：匯出的連線設定檔，內含憑證與金鑰，
+    不應進入雲端備份或裝置轉移（且 cacheDir 本來就不在備份範圍內）。
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <include
+            domain="file"
+            path="datastore/vpngate_prefs.preferences_pb" />
+        <exclude
+            domain="file"
+            path="vpngate_cache.csv" />
+    </cloud-backup>
+    <device-transfer>
+        <include
+            domain="file"
+            path="datastore/vpngate_prefs.preferences_pb" />
+        <exclude
+            domain="file"
+            path="vpngate_cache.csv" />
+    </device-transfer>
+</data-extraction-rules>

@@ -1,5 +1,7 @@
 package com.vpngate.kotlin.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -27,11 +29,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.vpngate.kotlin.data.local.VpnUserSettings
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -39,6 +46,8 @@ fun SettingsScreen(
     current: VpnUserSettings,
     onSave: (VpnUserSettings) -> Unit,
     onOpenAppSplit: () -> Unit,
+    onExportSettingsJson: suspend () -> String,
+    onImportSettingsJson: suspend (String) -> Result<Unit>,
     onBack: () -> Unit
 ) {
     var primaryDns by remember(current) { mutableStateOf(current.primaryDns) }
@@ -50,6 +59,51 @@ fun SettingsScreen(
     var splitMode by remember(current) { mutableStateOf(current.splitTunnelMode) }
     var preferTls443 by remember(current) { mutableStateOf(current.preferTls443) }
     var mtuSize by remember(current) { mutableStateOf(current.mtuSize) }
+
+    // 設定匯出 / 匯入（Storage Access Framework，使用者自行選檔案位置，免儲存權限）
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var backupFeedback by remember { mutableStateOf<String?>(null) }
+
+    val exportLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            backupFeedback = runCatching {
+                val json = onExportSettingsJson()
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openOutputStream(uri)?.use { output ->
+                        output.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: throw IllegalStateException("無法開啟所選檔案")
+                }
+            }.fold(
+                onSuccess = { "設定已匯出（含收藏節點）" },
+                onFailure = { "匯出失敗：${it.message ?: "未知錯誤"}" }
+            )
+        }
+    }
+
+    val importLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            backupFeedback = runCatching {
+                val raw = withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(uri)?.use { input ->
+                        val bytes = input.readBytes()
+                        require(bytes.size <= MAX_SETTINGS_JSON_BYTES) { "檔案過大，不是設定檔" }
+                        bytes.toString(Charsets.UTF_8)
+                    } ?: throw IllegalStateException("無法開啟所選檔案")
+                }
+                onImportSettingsJson(raw).getOrThrow()
+            }.fold(
+                onSuccess = { "設定已匯入，收藏節點已還原" },
+                onFailure = { "匯入失敗：${it.message ?: "未知錯誤"}" }
+            )
+        }
+    }
 
     val appSplitSummary = when (current.appSplitMode) {
         "bypass" -> "排除直連（${current.appSplitPackages.size} 個 App）"
@@ -197,6 +251,29 @@ fun SettingsScreen(
                 Switch(checked = blockIpv6, onCheckedChange = { blockIpv6 = it })
             }
 
+            Text("設定備份")
+            Text("匯出包含已儲存的全部設定與收藏節點，不含連線設定檔與憑證；匯入會覆蓋目前設定與收藏。")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { exportLauncher.launch("vpngate-settings.json") },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("匯出設定")
+                }
+                OutlinedButton(
+                    onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("匯入設定")
+                }
+            }
+            backupFeedback?.let { message ->
+                Text(message)
+            }
+
             Button(
                 onClick = {
                     onSave(
@@ -221,3 +298,6 @@ fun SettingsScreen(
         }
     }
 }
+
+/** 設定 JSON 上限 1 MiB，避免誤選大檔案時整檔讀進記憶體。 */
+private const val MAX_SETTINGS_JSON_BYTES = 1024 * 1024

@@ -46,7 +46,6 @@
         <!-- Android 系統級 VPN 服務（僅允許系統 BIND_VPN_SERVICE 綁定） -->
         <service
             android:name=".service.VpnGateService"
-            android:process=":vpn"
             android:exported="false"
             android:foregroundServiceType="specialUse"
             android:permission="android.permission.BIND_VPN_SERVICE">

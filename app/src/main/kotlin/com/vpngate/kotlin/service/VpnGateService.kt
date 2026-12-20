@@ -557,9 +557,10 @@ class VpnGateService : VpnService(), IOpenVPNService {
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
         if (killProcess) {
-            // VPN 服務跑在獨立 :vpn 程序；手動斷線直接結束程序，
-            // 立刻釋放系統唯一的 VPN 槽位與殘留 socket/DNS，
-            // 避免其他 VPN 要等幾分鐘（或開飛行模式）才能連。
+            // 引擎 native 層可能仍握著 TUN fd 的副本，只關 Java 端
+            // ParcelFileDescriptor 釋放不了系統唯一的 VPN 槽位，
+            // 其他 VPN 要等幾分鐘才能連。手動斷線直接結束程序，
+            // 立刻釋放槽位、socket 與 DNS（App 會一併關閉，重開即可）。
             android.os.Process.killProcess(android.os.Process.myPid())
         }
     }

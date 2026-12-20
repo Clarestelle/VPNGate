@@ -61,3 +61,5 @@
 
 ## 授權
 本專案以 **GNU General Public License v2.0 (GPLv2)** 授權，完整條文見 `LICENSE`；第三方元件（ics-openvpn / OpenVPN3 等）聲明見 `THIRD_PARTY_NOTICES.md`。本專案為非官方 VPNGate 用戶端，與 VPNGate 官方無關。
+
+<!-- CI: signing secrets complete -->

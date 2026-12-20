@@ -91,17 +91,18 @@ class VpnGateService : VpnService() {
     private fun connectOpenVpn(server: VpnServer, settings: VpnUserSettings) {
         val profileFile = OpenVpnProfileBuilder.writeProfile(this, server, settings)
         TunnelController.updateState(VpnConnectionState.Connecting(server, VpnProtocol.OPENVPN))
-        tunInterface?.close()
-        tunInterface = establishTunInterface(server.hostName, settings)
 
         if (TunnelController.hasEmbeddedOpenVpnEngine()) {
+            // Only establish the TUN once a real engine exists to forward its
+            // packets. Establishing a default-route TUN with no data plane
+            // blackholes all traffic for as long as it stays up.
+            tunInterface?.close()
+            tunInterface = establishTunInterface(server.hostName, settings)
             TunnelController.updateState(
                 VpnConnectionState.Connected(server, VpnProtocol.OPENVPN, System.currentTimeMillis())
             )
             updateNotification("已連線 (OpenVPN)", "${server.countryLong} · ${server.ip}")
         } else {
-            tunInterface?.close()
-            tunInterface = null
             TunnelController.updateState(
                 VpnConnectionState.Error(
                     message = "已產生 ${profileFile.name}。請點擊「匯出設定檔」透過 OpenVPN 用戶端連線，或於 TunnelController 接入 ics-openvpn 核心。",

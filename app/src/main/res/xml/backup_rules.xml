@@ -12,7 +12,4 @@
     <include
         domain="file"
         path="datastore/vpngate_prefs.preferences_pb" />
-    <exclude
-        domain="file"
-        path="vpngate_cache.csv" />
 </full-backup-content>

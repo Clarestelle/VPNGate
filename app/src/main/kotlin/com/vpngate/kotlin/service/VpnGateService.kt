@@ -538,16 +538,16 @@ class VpnGateService : VpnService(), IOpenVPNService {
             // TUN 與 DNS 就會殘留、污染本機網路（其他 VPN 也連不上，
             // 要開關飛行模式才恢復）。2 秒寬限後強制清理。
             serviceScope.launch {
-                delay(2_000)
-                forceCleanup()
+                delay(1_000)
+                forceCleanup(killProcess = true)
             }
         } else {
-            forceCleanup()
+            forceCleanup(killProcess = true)
         }
     }
 
     /** 不等引擎回呼，強制關閉 TUN、釋放底層網路並結束服務。 */
-    private fun forceCleanup() {
+    private fun forceCleanup(killProcess: Boolean = false) {
         runCatching { tunInterface?.close() }
         tunInterface = null
         runCatching { setUnderlyingNetworks(null) }
@@ -556,6 +556,12 @@ class VpnGateService : VpnService(), IOpenVPNService {
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
+        if (killProcess) {
+            // VPN 服務跑在獨立 :vpn 程序；手動斷線直接結束程序，
+            // 立刻釋放系統唯一的 VPN 槽位與殘留 socket/DNS，
+            // 避免其他 VPN 要等幾分鐘（或開飛行模式）才能連。
+            android.os.Process.killProcess(android.os.Process.myPid())
+        }
     }
 
     private fun startForegroundCompat(notification: Notification) {

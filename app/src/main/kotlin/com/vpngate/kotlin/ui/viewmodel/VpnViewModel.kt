@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.vpngate.kotlin.data.local.VpnUserSettings
 import com.vpngate.kotlin.data.model.SortOption
 import com.vpngate.kotlin.data.model.VpnConnectionState
+import android.content.Context
+import com.vpngate.kotlin.data.model.VpnProtocol
 import com.vpngate.kotlin.data.model.VpnServer
 import com.vpngate.kotlin.data.repository.VpnRepository
 import com.vpngate.kotlin.vpn.TunnelController
@@ -140,6 +142,16 @@ class VpnViewModel(
     fun onSortChange(option: SortOption) { sortOption.value = option }
     fun onFavoritesOnlyToggle() { favoritesOnly.value = !favoritesOnly.value }
     fun onSelectServer(server: VpnServer?) { selectedServer.value = server }
+
+    /** 連線指定節點；失敗時自動切換下一個（同國家優先，依評分排序）。 */
+    fun connect(context: Context, server: VpnServer, protocol: VpnProtocol) {
+        val pool = allServers.value.filter { it.id != server.id }
+        val candidates = pool.filter { it.countryShort == server.countryShort }
+            .sortedByDescending { it.score } +
+            pool.filter { it.countryShort != server.countryShort }
+                .sortedByDescending { it.score }
+        TunnelController.requestConnectWithFailover(context, server, protocol, candidates)
+    }
 
     fun toggleFavorite(serverId: String) {
         viewModelScope.launch { repository.toggleFavorite(serverId) }

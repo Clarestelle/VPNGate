@@ -58,7 +58,7 @@ class MainActivity : ComponentActivity() {
                 ) { result ->
                     if (result.resultCode == Activity.RESULT_OK) {
                         pendingConnect?.let { (server, protocol) ->
-                            TunnelController.requestConnect(context, server, protocol)
+                            viewModel.connect(context, server, protocol)
                         }
                     }
                     pendingConnect = null
@@ -86,7 +86,7 @@ class MainActivity : ComponentActivity() {
                         pendingConnect = server to protocol
                         vpnPermissionLauncher.launch(prepareIntent)
                     } else {
-                        TunnelController.requestConnect(context, server, protocol)
+                        viewModel.connect(context, server, protocol)
                     }
                 }
 

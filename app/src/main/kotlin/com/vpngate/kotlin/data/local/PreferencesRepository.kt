@@ -162,8 +162,20 @@ class PreferencesRepository(private val context: Context) {
             .take(MAX_FAVORITES)
             .toSet()
 
-        updateSettings(imported)
+        // 單一交易寫入設定+收藏，避免中途失敗只換一半
+        val sanitized = sanitize(imported)
         context.vpnDataStore.edit { prefs ->
+            prefs[KEY_PRIMARY_DNS] = sanitized.primaryDns
+            prefs[KEY_SECONDARY_DNS] = sanitized.secondaryDns
+            prefs[KEY_PROTOCOL] = sanitized.preferredProtocol
+            prefs[KEY_AUTO_RECONNECT] = sanitized.autoReconnect
+            prefs[KEY_BLOCK_IPV6] = sanitized.blockIpv6Leak
+            prefs[KEY_MIRROR_URL] = sanitized.mirrorFeedUrl
+            prefs[KEY_SPLIT_MODE] = sanitized.splitTunnelMode
+            prefs[KEY_PREFER_TLS_443] = sanitized.preferTls443
+            prefs[KEY_MTU_SIZE] = sanitized.mtuSize
+            prefs[KEY_APP_SPLIT_MODE] = sanitized.appSplitMode
+            prefs[KEY_APP_SPLIT_PACKAGES] = sanitized.appSplitPackages
             prefs[KEY_FAVORITES] = favorites
         }
     }

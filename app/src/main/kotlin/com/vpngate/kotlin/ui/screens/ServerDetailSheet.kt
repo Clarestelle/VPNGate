@@ -35,12 +35,15 @@ import com.vpngate.kotlin.vpn.ProtocolAutoSelector
 @Composable
 fun ServerDetailSheet(
     server: VpnServer,
+    preferredProtocolId: String = "auto",
     onDismiss: () -> Unit,
     onConnect: (VpnServer, VpnProtocol) -> Unit,
     onExportProfile: (VpnServer, VpnProtocol) -> Unit,
     onOpenL2tpSettings: (VpnServer) -> Unit
 ) {
-    var selectedProtocol by remember(server.id) { mutableStateOf(VpnProtocol.AUTO) }
+    var selectedProtocol by remember(server.id) {
+        mutableStateOf(VpnProtocol.fromId(preferredProtocolId))
+    }
     val autoSelection = remember(server.id) { ProtocolAutoSelector.select(server) }
     val effectiveProtocol = if (selectedProtocol == VpnProtocol.AUTO) {
         autoSelection.primary

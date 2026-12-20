@@ -122,6 +122,7 @@ class MainActivity : ComponentActivity() {
                         uiState.selectedServer?.let { server ->
                             ServerDetailSheet(
                                 server = server,
+                                preferredProtocolId = uiState.settings.preferredProtocol,
                                 onDismiss = { viewModel.onSelectServer(null) },
                                 onConnect = { target, protocol ->
                                     viewModel.onSelectServer(null)

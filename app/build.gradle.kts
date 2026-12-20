@@ -12,8 +12,8 @@ android {
         applicationId = "com.vpngate.kotlin"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.2.0"
 
         vectorDrawables {
             useSupportLibrary = true
@@ -132,6 +132,7 @@ dependencies {
     implementation(libs.okhttp)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
+    testImplementation("junit:junit:4.13.2")
 
     // OpenVPN3 引擎（ics-openvpn fork）：VpnGateService 實作 IOpenVPNService 回呼宿主
     implementation(libs.openvpn.engine)

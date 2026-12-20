@@ -211,6 +211,13 @@ class VpnGateService : VpnService(), IOpenVPNService {
         fatalHandledFor = server.id + detail
         Log.w(TAG, "OpenVPN 致命錯誤，停止引擎交給自動切換：$detail")
         runCatching { engine?.stopVPN() }
+        serviceScope.launch {
+            delay(2_000)
+            // 若自動切換已啟動新連線，狀態會是 Connecting/Connected，不要誤殺
+            if (TunnelController.state.value is VpnConnectionState.Error) {
+                forceCleanup()
+            }
+        }
         TunnelController.updateState(
             VpnConnectionState.Error(
                 message = "節點連線中斷，自動切換下一個…",
@@ -525,16 +532,30 @@ class VpnGateService : VpnService(), IOpenVPNService {
         connectWatchdog?.cancel()
         val currentEngine = engine
         if (currentEngine != null) {
-            // 引擎停止後會回呼 openvpnStopped() 做最終清理
             runCatching { currentEngine.stopVPN() }
             TunnelController.updateState(VpnConnectionState.Disconnected)
+            // 引擎卡在 Connecting 時 openvpnStopped() 可能永遠不回呼，
+            // TUN 與 DNS 就會殘留、污染本機網路（其他 VPN 也連不上，
+            // 要開關飛行模式才恢復）。2 秒寬限後強制清理。
+            serviceScope.launch {
+                delay(2_000)
+                forceCleanup()
+            }
         } else {
-            runCatching { tunInterface?.close() }
-            tunInterface = null
-            TunnelController.updateState(VpnConnectionState.Disconnected)
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+            forceCleanup()
         }
+    }
+
+    /** 不等引擎回呼，強制關閉 TUN、釋放底層網路並結束服務。 */
+    private fun forceCleanup() {
+        runCatching { tunInterface?.close() }
+        tunInterface = null
+        runCatching { setUnderlyingNetworks(null) }
+        if (TunnelController.state.value !is VpnConnectionState.Error) {
+            TunnelController.updateState(VpnConnectionState.Disconnected)
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
     }
 
     private fun startForegroundCompat(notification: Notification) {

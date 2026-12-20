@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- VPNGate 桌面圖示前景：盾牌 + 鎖孔（粉彩手帳風） -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- 盾牌外框（白色描邊層） -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,18 L82,28 L82,52 C82,70 70,84 54,92 C38,84 26,70 26,52 L26,28 Z" />
+    <!-- 盾牌本體（霧粉漸層以雙色疊加呈現） -->
+    <path
+        android:fillColor="#F48FB1"
+        android:pathData="M54,23 L77,31.5 L77,52 C77,67 67,79 54,86 C41,79 31,67 31,52 L31,31.5 Z" />
+    <path
+        android:fillColor="#CE93D8"
+        android:pathData="M54,23 L77,31.5 L77,52 C77,67 67,79 54,86 Z" />
+    <!-- 鎖孔 -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,42 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M50.5,47 L57.5,47 L59.5,64 L48.5,64 Z" />
+    <!-- 小星星裝飾 -->
+    <path
+        android:fillColor="#FFF59D"
+        android:pathData="M78,20 L79.8,24.2 L84,26 L79.8,27.8 L78,32 L76.2,27.8 L72,26 L76.2,24.2 Z" />
+</vector>

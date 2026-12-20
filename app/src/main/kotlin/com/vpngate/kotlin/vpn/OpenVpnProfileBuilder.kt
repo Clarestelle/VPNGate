@@ -46,7 +46,17 @@ object OpenVpnProfileBuilder {
                 key in setOf("cipher", "data-ciphers", "data-ciphers-fallback", "keysize", "connect-retry")
             }
             .joinToString("\n")
-        val patched = applyClientOverrides(sanitized, settings)
+        // 部分節點要求帳密認證：VPNGate 統一 vpn/vpn，內嵌進設定
+        // （OpenVPN3 支援 <auth-user-pass> 內嵌區塊），避免卡在認證
+        val withAuth = if (sanitized.lineSequence().any {
+                it.trim().lowercase().startsWith("auth-user-pass")
+            } && !sanitized.contains("<auth-user-pass>")
+        ) {
+            sanitized.trimEnd() + "\n<auth-user-pass>\nvpn\nvpn\n</auth-user-pass>\n"
+        } else {
+            sanitized
+        }
+        val patched = applyClientOverrides(withAuth, settings)
         return patched.replace(
             "data-ciphers AES-256-GCM:AES-128-GCM:AES-128-CBC",
             "cipher CHACHA20-POLY1305\n" +

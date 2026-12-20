@@ -4,9 +4,10 @@
 
 ## 專案規格
 - **Application ID / Package**: `com.vpngate.kotlin`
-- **Kotlin**: `2.1.10`
-- **Android Gradle Plugin**: `8.8.0`
-- **SDK 範圍**: minSdk `26` / targetSdk `35` / compileSdk `35`
+- **Kotlin**: `2.3.0`
+- **Android Gradle Plugin**: `8.13.0`（Gradle `8.13`）
+- **SDK 範圍**: minSdk `26` / targetSdk `36` / compileSdk `36`
+- **版本**: `1.2.0`
 - **預設 DNS**: `1.1.1.1` / `8.8.8.8`
 - **偏好協定**: `AUTO`
 - **啟用協定**: `openvpn, l2tp_ipsec, sstp, softether`
@@ -63,3 +64,12 @@
 本專案以 **GNU General Public License v2.0 (GPLv2)** 授權，完整條文見 `LICENSE`；第三方元件（ics-openvpn / OpenVPN3 等）聲明見 `THIRD_PARTY_NOTICES.md`。本專案為非官方 VPNGate 用戶端，與 VPNGate 官方無關。
 
 <!-- CI: signing secrets complete -->
+
+
+## 1.2.0 功能與修復（2026-12-20）
+- 穩定優先排序（家庭線路候選 🏠）、本地連通探測 📡、UDP/TCP 篩選與標示
+- 連線失敗自動切換下一個節點（同國家優先、TCP/UDP 交錯、最多 8 次）
+- 最近使用 🕘、已連線計時器、出口 IP 檢查
+- 設定與收藏保存（DataStore + Auto Backup + JSON 匯出/匯入）
+- 修復：AUTO 誤選探測型協定、斷線殘留 VPN 槽位、DECRYPT_ERROR 死連線、
+  舊引擎回呼污染新連線、DNS 設定注入、快取原子寫入等審查問題

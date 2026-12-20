@@ -78,7 +78,11 @@ object TunnelController {
                         if (next != null && failoverAttempts < MAX_FAILOVER_ATTEMPTS) {
                             failoverAttempts++
                             delay(1_500)
-                            requestConnect(appContext, next, failoverProtocol)
+                            // delay 期間使用者可能已手動斷線或已連上，
+                            // 只有仍處於 Error 才切換，避免「按斷線又自己連上」
+                            if (state.value is VpnConnectionState.Error) {
+                                requestConnect(appContext, next, failoverProtocol)
+                            }
                         } else {
                             failoverQueue.clear()
                         }

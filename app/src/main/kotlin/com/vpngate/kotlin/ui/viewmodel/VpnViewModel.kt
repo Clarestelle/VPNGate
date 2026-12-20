@@ -64,21 +64,10 @@ class VpnViewModel(
     private val isProbing = MutableStateFlow(false)
 
     private val filterState = combine(
-        searchQuery,
-        selectedCountry,
-        sortOption,
-        favoritesOnly,
-        transportFilter,
-        stableOnly
-    ) { values ->
-        FilterParams(
-            query = values[0] as String,
-            country = values[1] as String,
-            sort = values[2] as SortOption,
-            favOnly = values[3] as Boolean,
-            transport = values[4] as TransportFilter,
-            stableOnly = values[5] as Boolean
-        )
+        combine(searchQuery, selectedCountry, sortOption) { q, c, s -> Triple(q, c, s) },
+        combine(favoritesOnly, transportFilter, stableOnly) { f, t, st -> Triple(f, t, st) }
+    ) { (query, country, sort), (favOnly, transport, stable) ->
+        FilterParams(query, country, sort, favOnly, transport, stable)
     }
 
     val uiState: StateFlow<VpnUiState> = combine(

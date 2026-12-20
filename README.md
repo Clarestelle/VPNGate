@@ -73,3 +73,4 @@
 - 設定與收藏保存（DataStore + Auto Backup + JSON 匯出/匯入）
 - 修復：AUTO 誤選探測型協定、斷線殘留 VPN 槽位、DECRYPT_ERROR 死連線、
   舊引擎回呼污染新連線、DNS 設定注入、快取原子寫入等審查問題
+

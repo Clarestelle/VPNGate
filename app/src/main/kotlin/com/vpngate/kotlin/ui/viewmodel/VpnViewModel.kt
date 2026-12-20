@@ -1,0 +1,165 @@
+package com.vpngate.kotlin.ui.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.vpngate.kotlin.data.local.VpnUserSettings
+import com.vpngate.kotlin.data.model.SortOption
+import com.vpngate.kotlin.data.model.VpnConnectionState
+import com.vpngate.kotlin.data.model.VpnServer
+import com.vpngate.kotlin.data.repository.VpnRepository
+import com.vpngate.kotlin.vpn.TunnelController
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+data class VpnUiState(
+    val isLoading: Boolean = false,
+    val errorMessage: String? = null,
+    val allServers: List<VpnServer> = emptyList(),
+    val filteredServers: List<VpnServer> = emptyList(),
+    val countries: List<String> = emptyList(),
+    val searchQuery: String = "",
+    val selectedCountry: String = "ALL",
+    val sortOption: SortOption = SortOption.SCORE,
+    val favoritesOnly: Boolean = false,
+    val favoriteIds: Set<String> = emptySet(),
+    val selectedServer: VpnServer? = null,
+    val settings: VpnUserSettings = VpnUserSettings(),
+    val connectionState: VpnConnectionState = VpnConnectionState.Disconnected
+)
+
+class VpnViewModel(
+    private val repository: VpnRepository
+) : ViewModel() {
+
+    private val isLoading = MutableStateFlow(false)
+    private val errorMessage = MutableStateFlow<String?>(null)
+    private val allServers = MutableStateFlow<List<VpnServer>>(emptyList())
+    private val searchQuery = MutableStateFlow("")
+    private val selectedCountry = MutableStateFlow("ALL")
+    private val sortOption = MutableStateFlow(SortOption.SCORE)
+    private val favoritesOnly = MutableStateFlow(false)
+    private val selectedServer = MutableStateFlow<VpnServer?>(null)
+
+    private val filterState = combine(
+        searchQuery,
+        selectedCountry,
+        sortOption,
+        favoritesOnly
+    ) { query, country, sort, favOnly ->
+        FilterParams(query, country, sort, favOnly)
+    }
+
+    val uiState: StateFlow<VpnUiState> = combine(
+        isLoading,
+        errorMessage,
+        allServers,
+        filterState,
+        repository.favoriteIds,
+        repository.settings,
+        TunnelController.state,
+        selectedServer
+    ) { values ->
+        @Suppress("UNCHECKED_CAST")
+        val loading = values[0] as Boolean
+        val error = values[1] as String?
+        @Suppress("UNCHECKED_CAST")
+        val servers = values[2] as List<VpnServer>
+        val filters = values[3] as FilterParams
+        @Suppress("UNCHECKED_CAST")
+        val favorites = values[4] as Set<String>
+        val settings = values[5] as VpnUserSettings
+        val conn = values[6] as VpnConnectionState
+        val selected = values[7] as VpnServer?
+
+        val countries = servers.map { it.countryShort }.distinct().sorted()
+        val query = filters.query.trim().lowercase()
+
+        val filtered = servers.asSequence()
+            .filter { !filters.favOnly || it.id in favorites }
+            .filter { filters.country == "ALL" || it.countryShort == filters.country }
+            .filter {
+                query.isEmpty() ||
+                    it.countryLong.lowercase().contains(query) ||
+                    it.countryShort.lowercase().contains(query) ||
+                    it.ip.contains(query) ||
+                    it.hostName.lowercase().contains(query)
+            }
+            .let { seq ->
+                when (filters.sort) {
+                    SortOption.SCORE -> seq.sortedByDescending { it.score }
+                    SortOption.SPEED -> seq.sortedByDescending { it.speedBps }
+                    SortOption.PING -> seq.sortedBy { it.pingMs ?: Int.MAX_VALUE }
+                    SortOption.SESSIONS -> seq.sortedBy { it.numVpnSessions }
+                }
+            }
+            .toList()
+
+        VpnUiState(
+            isLoading = loading,
+            errorMessage = error,
+            allServers = servers,
+            filteredServers = filtered,
+            countries = countries,
+            searchQuery = filters.query,
+            selectedCountry = filters.country,
+            sortOption = filters.sort,
+            favoritesOnly = filters.favOnly,
+            favoriteIds = favorites,
+            selectedServer = selected,
+            settings = settings,
+            connectionState = conn
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000),
+        initialValue = VpnUiState(isLoading = true)
+    )
+
+    init {
+        refresh(force = false)
+    }
+
+    fun refresh(force: Boolean = true) {
+        viewModelScope.launch {
+            isLoading.value = true
+            errorMessage.value = null
+            repository.loadServers(forceRefresh = force)
+                .onSuccess { list -> allServers.value = list }
+                .onFailure { err -> errorMessage.value = err.message ?: "無法載入 VPNGate 節點清單" }
+            isLoading.value = false
+        }
+    }
+
+    fun onSearchChange(value: String) { searchQuery.value = value }
+    fun onCountryChange(code: String) { selectedCountry.value = code }
+    fun onSortChange(option: SortOption) { sortOption.value = option }
+    fun onFavoritesOnlyToggle() { favoritesOnly.value = !favoritesOnly.value }
+    fun onSelectServer(server: VpnServer?) { selectedServer.value = server }
+
+    fun toggleFavorite(serverId: String) {
+        viewModelScope.launch { repository.toggleFavorite(serverId) }
+    }
+
+    fun updateSettings(settings: VpnUserSettings) {
+        viewModelScope.launch { repository.updateSettings(settings) }
+    }
+
+    private data class FilterParams(
+        val query: String,
+        val country: String,
+        val sort: SortOption,
+        val favOnly: Boolean
+    )
+
+    class Factory(private val repository: VpnRepository) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return VpnViewModel(repository) as T
+        }
+    }
+}

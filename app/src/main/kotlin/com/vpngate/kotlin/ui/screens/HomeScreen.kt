@@ -218,11 +218,23 @@ private fun ConnectionBanner(
     state: VpnConnectionState,
     onDisconnect: () -> Unit
 ) {
+    // 已連線時每秒更新已連線時長
+    var nowMs by androidx.compose.runtime.remember { androidx.compose.runtime.mutableLongStateOf(System.currentTimeMillis()) }
+    androidx.compose.runtime.LaunchedEffect(state) {
+        while (state is VpnConnectionState.Connected) {
+            nowMs = System.currentTimeMillis()
+            kotlinx.coroutines.delay(1_000)
+        }
+    }
     val (title, subtitle, showDisconnect) = when (state) {
         is VpnConnectionState.Disconnected -> Triple("尚未連線", "支援 OpenVPN · L2TP/IPsec · MS-SSTP · SoftEther", false)
         is VpnConnectionState.Preparing -> Triple("正在準備 ${state.protocol.shortLabel}", state.server.countryLong, true)
         is VpnConnectionState.Connecting -> Triple("正在連線 (${state.protocol.shortLabel})", "${state.server.countryLong} · ${state.server.ip}", true)
-        is VpnConnectionState.Connected -> Triple("已連線 (${state.protocol.shortLabel})", "${state.server.countryLong} · ${state.server.ip}", true)
+        is VpnConnectionState.Connected -> {
+            val elapsedSec = ((nowMs - state.connectedAtEpochMs) / 1000).coerceAtLeast(0)
+            val elapsed = "%02d:%02d:%02d".format(elapsedSec / 3600, (elapsedSec % 3600) / 60, elapsedSec % 60)
+            Triple("已連線 (${state.protocol.shortLabel}) · $elapsed", "${state.server.countryLong} · ${state.server.ip}", true)
+        }
         is VpnConnectionState.Error -> Triple("${state.protocol?.shortLabel ?: "連線"} 提示", state.message, false)
     }
 

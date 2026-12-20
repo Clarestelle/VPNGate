@@ -15,6 +15,8 @@ import com.tim.basevpn.state.ConnectionState
 import com.tim.openvpn.OpenVPNThreadv3
 import com.tim.openvpn.model.CIDRIP
 import com.tim.openvpn.service.IOpenVPNService
+import net.openvpn.ovpn3.ClientAPI_Event
+import net.openvpn.ovpn3.ClientAPI_LogInfo
 import com.vpngate.kotlin.BuildConfig
 import com.vpngate.kotlin.MainActivity
 import com.vpngate.kotlin.VpnGateApp
@@ -146,7 +148,32 @@ class VpnGateService : VpnService(), IOpenVPNService {
         resetTunParameters()
 
         val config = OpenVpnProfileBuilder.buildEngineConfig(server, settings)
-        val newEngine = OpenVPNThreadv3(this, config)
+        val newEngine = object : OpenVPNThreadv3(this, config) {
+            override fun log(info: ClientAPI_LogInfo?) {
+                val text = info?.text.orEmpty()
+                if (text.isNotBlank()) Log.i(TAG, "ovpn: $text")
+                // 連上後 5~10 秒斷開的典型簽名：SoftEther 資料通道 bug /
+                // 節點滿載。立即停引擎並回報 Error，讓自動切換換節點/傳輸。
+                if (text.contains("DECRYPT_ERROR") ||
+                    text.contains("Session invalidated") ||
+                    text.contains("AUTH_FAILED")
+                ) {
+                    onEngineFatal(server, text)
+                }
+                super.log(info)
+            }
+
+            override fun event(event: ClientAPI_Event?) {
+                val name = event?.name.orEmpty()
+                if (name.isNotBlank()) Log.i(TAG, "ovpn event: $name ${event?.info.orEmpty()}")
+                if (name == "DISCONNECTED" && !userDisconnectRequested &&
+                    TunnelController.state.value is VpnConnectionState.Connected
+                ) {
+                    onEngineFatal(server, "連線中斷（$name）")
+                }
+                super.event(event)
+            }
+        }
         engine = newEngine
         engineThread = Thread({
             runCatching { newEngine.run() }
@@ -174,6 +201,23 @@ class VpnGateService : VpnService(), IOpenVPNService {
                 stopSelf()
             }
         }
+    }
+
+    @Volatile
+    private var fatalHandledFor: String? = null
+
+    private fun onEngineFatal(server: VpnServer, detail: String) {
+        if (fatalHandledFor == server.id + detail) return
+        fatalHandledFor = server.id + detail
+        Log.w(TAG, "OpenVPN 致命錯誤，停止引擎交給自動切換：$detail")
+        runCatching { engine?.stopVPN() }
+        TunnelController.updateState(
+            VpnConnectionState.Error(
+                message = "節點連線中斷，自動切換下一個…",
+                server = server,
+                protocol = VpnProtocol.OPENVPN
+            )
+        )
     }
 
     // =====================================================================

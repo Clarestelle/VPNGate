@@ -222,21 +222,30 @@ class VpnViewModel(
     }
 
     fun connect(context: Context, server: VpnServer, protocol: VpnProtocol) {
-        val pool = allServers.value.filter {
-            it.id != server.id &&
-                (protocol != VpnProtocol.OPENVPN ||
-                    it.summary.proto.startsWith(server.summary.proto.take(3)))
-        }
+        // 自動切換不只換節點，也換傳輸方式：同傳輸與另一傳輸交錯嘗試
+        // （TCP 連上沒速度/斷線時，下一輪就試 UDP，反之亦然）。
+        val pool = allServers.value.filter { it.id != server.id }
         val probes = probeResults.value
         fun reachableFirst(list: List<VpnServer>) = list.sortedWith(
             compareByDescending<VpnServer> { (probes[it.id] ?: 0L) > 0L }
                 .thenByDescending { it.stabilityScore }
         )
-        val candidates = reachableFirst(
-            pool.filter { it.countryShort == server.countryShort }
-        ) + reachableFirst(
-            pool.filter { it.countryShort != server.countryShort }
-        )
+        val sameTransport = reachableFirst(pool.filter {
+            it.summary.proto.startsWith(server.summary.proto.take(3))
+        })
+        val otherTransport = reachableFirst(pool.filter {
+            !it.summary.proto.startsWith(server.summary.proto.take(3))
+        })
+        val candidates = buildList {
+            val a = sameTransport.iterator()
+            val b = otherTransport.iterator()
+            // 先試 2 個同傳輸，再交錯另一傳輸
+            repeat(2) { if (a.hasNext()) add(a.next()) }
+            while (a.hasNext() || b.hasNext()) {
+                if (b.hasNext()) add(b.next())
+                if (a.hasNext()) add(a.next())
+            }
+        }
         TunnelController.requestConnectWithFailover(context, server, protocol, candidates)
     }
 

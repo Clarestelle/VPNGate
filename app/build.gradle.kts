@@ -46,8 +46,14 @@ android {
     // 本機或 CI 未設定環境變數時不綁定：debug 退回預設 debug 簽名、release 不簽名，
     // 建置不會因此失敗；有 secrets 時兩者都用正式簽名，可互相覆蓋安裝。
     val keystorePath = System.getenv("KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    // Require every signing input; a partial set (e.g. missing KEY_ALIAS)
+    // would otherwise fail packaging with a cryptic keystore error.
+    val signingReady = keystorePath != null &&
+        !System.getenv("KEYSTORE_PASSWORD").isNullOrBlank() &&
+        !System.getenv("KEY_ALIAS").isNullOrBlank() &&
+        !System.getenv("KEY_PASSWORD").isNullOrBlank()
     signingConfigs {
-        if (keystorePath != null) {
+        if (signingReady) {
             create("release") {
                 storeFile = file(keystorePath)
                 storePassword = System.getenv("KEYSTORE_PASSWORD")
@@ -59,7 +65,7 @@ android {
 
     buildTypes {
         release {
-            if (keystorePath != null) {
+            if (signingReady) {
                 signingConfig = signingConfigs.getByName("release")
             }
             // R8 程式碼縮減、混淆與資源縮減；對應表輸出於 app/build/outputs/mapping/release/mapping.txt
@@ -75,7 +81,7 @@ android {
             isMinifyEnabled = false
             // 有正式簽名環境變數時 debug 也用同一組簽名（不用預設 debug key）；
             // 沒有時退回預設 debug 簽名，確保本機編譯不失敗
-            if (keystorePath != null) {
+            if (signingReady) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }

@@ -50,3 +50,10 @@
     public static int d(...);
     public static int i(...);
 }
+
+# OpenVPN3 引擎：SWIG JNI 綁定以反射/原生註冊存取，必須完整保留
+-keep class net.openvpn.** { *; }
+-keep class com.tim.openvpn.** { *; }
+-keep class com.tim.basevpn.** { *; }
+-dontwarn net.openvpn.**
+-dontwarn com.tim.**

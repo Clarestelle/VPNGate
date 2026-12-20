@@ -2,12 +2,19 @@ package com.vpngate.kotlin.service
 
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.util.Log
 import androidx.core.app.NotificationCompat
+import com.tim.basevpn.state.ConnectionState
+import com.tim.openvpn.OpenVPNThreadv3
+import com.tim.openvpn.model.CIDRIP
+import com.tim.openvpn.service.IOpenVPNService
 import com.vpngate.kotlin.BuildConfig
 import com.vpngate.kotlin.MainActivity
 import com.vpngate.kotlin.VpnGateApp
@@ -24,15 +31,50 @@ import com.vpngate.kotlin.vpn.SstpTunnelClient
 import com.vpngate.kotlin.vpn.TunnelController
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 
-class VpnGateService : VpnService() {
+/**
+ * 系統 VPN 服務，同時是內嵌 OpenVPN3 引擎（io.github.tim06:openvpn）的宿主：
+ * 引擎透過 [IOpenVPNService] 回呼把伺服器下推的 IP / 路由 / DNS 交給本服務，
+ * 由 [openTun] 合併使用者設定（分流、區網直連、IPv6 防洩漏）後建立 TUN。
+ *
+ * 注意不要使用函式庫自帶的 OpenVPNService / VpnServiceConnection：
+ * 其 start(config) 會丟棄傳入的設定，且會失去本 App 的分流/DNS/MTU 控制權。
+ */
+class VpnGateService : VpnService(), IOpenVPNService {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var tunInterface: ParcelFileDescriptor? = null
+
+    // ---- OpenVPN 引擎狀態 ----
+    @Volatile
+    private var engine: OpenVPNThreadv3? = null
+    private var engineThread: Thread? = null
+    private var connectWatchdog: Job? = null
+
+    @Volatile
+    private var activeServer: VpnServer? = null
+
+    @Volatile
+    private var activeSettings: VpnUserSettings? = null
+
+    @Volatile
+    private var userDisconnectRequested = false
+
+    // ---- 引擎回呼收集的 TUN 參數（openTun 時一次套用）----
+    private val tunLock = Any()
+    private var engineMtu: Int = 0
+    private var localIp: CIDRIP? = null
+    private var localIpv6: String? = null
+    private val engineDnsServers = mutableListOf<String>()
+    private val engineRoutes = mutableListOf<CIDRIP>()
+    private val engineRoutesV6 = mutableListOf<String>()
+    private var searchDomain: String? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -89,31 +131,303 @@ class VpnGateService : VpnService() {
     }
 
     private fun connectOpenVpn(server: VpnServer, settings: VpnUserSettings) {
-        val profileFile = OpenVpnProfileBuilder.writeProfile(this, server, settings)
+        // 仍寫出 .ovpn 設定檔，保留「匯出給外部用戶端」功能
+        OpenVpnProfileBuilder.writeProfile(this, server, settings)
         TunnelController.updateState(VpnConnectionState.Connecting(server, VpnProtocol.OPENVPN))
 
-        if (TunnelController.hasEmbeddedOpenVpnEngine()) {
-            // Only establish the TUN once a real engine exists to forward its
-            // packets. Establishing a default-route TUN with no data plane
-            // blackholes all traffic for as long as it stays up.
-            tunInterface?.close()
-            tunInterface = establishTunInterface(server.hostName, settings)
-            TunnelController.updateState(
-                VpnConnectionState.Connected(server, VpnProtocol.OPENVPN, System.currentTimeMillis())
-            )
-            updateNotification("已連線 (OpenVPN)", "${server.countryLong} · ${server.ip}")
-        } else {
-            TunnelController.updateState(
-                VpnConnectionState.Error(
-                    message = "已產生 ${profileFile.name}。請點擊「匯出設定檔」透過 OpenVPN 用戶端連線，或於 TunnelController 接入 ics-openvpn 核心。",
-                    server = server,
-                    protocol = VpnProtocol.OPENVPN
+        // 若已有舊引擎在跑，先停掉再啟動新的
+        engine?.let { runCatching { it.stopVPN() } }
+        engine = null
+        engineThread = null
+
+        activeServer = server
+        activeSettings = settings
+        userDisconnectRequested = false
+        resetTunParameters()
+
+        val config = OpenVpnProfileBuilder.buildEngineConfig(server, settings)
+        val newEngine = OpenVPNThreadv3(this, config)
+        engine = newEngine
+        engineThread = Thread({
+            runCatching { newEngine.run() }
+                .onFailure { err -> Log.w(TAG, "OpenVPN 引擎執行結束（異常）", err) }
+        }, "vpngate-openvpn-engine").apply {
+            isDaemon = true
+            start()
+        }
+
+        // 免費節點常握手後無回應；逾時未連上就主動停止，避免 UI 卡在連線中
+        connectWatchdog?.cancel()
+        connectWatchdog = serviceScope.launch {
+            delay(CONNECT_TIMEOUT_MS)
+            if (TunnelController.state.value is VpnConnectionState.Connecting) {
+                Log.w(TAG, "OpenVPN 連線逾時，主動停止引擎")
+                runCatching { newEngine.stopVPN() }
+                TunnelController.updateState(
+                    VpnConnectionState.Error(
+                        message = "連線逾時，節點可能已失效或滿載，請換一個節點再試。",
+                        server = server,
+                        protocol = VpnProtocol.OPENVPN
+                    )
                 )
-            )
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+            }
         }
     }
+
+    // =====================================================================
+    // IOpenVPNService：引擎回呼（注意參數可為 null，ctResolver /
+    // connectivityManager 是 property 不是 method，依 AAR bytecode 查證）
+    // =====================================================================
+
+    override val ctResolver: ContentResolver?
+        get() = contentResolver
+
+    override val connectivityManager: ConnectivityManager?
+        get() = getSystemService(ConnectivityManager::class.java)
+
+    override fun setMtu(mtu: Int) {
+        synchronized(tunLock) { engineMtu = mtu }
+    }
+
+    override fun addDNS(dns: String?) {
+        if (!dns.isNullOrBlank()) {
+            synchronized(tunLock) { engineDnsServers.add(dns) }
+        }
+    }
+
+    override fun addRoute(route: CIDRIP?, isVpn: Boolean) {
+        if (route != null && route.ip.isNotBlank()) {
+            synchronized(tunLock) { engineRoutes.add(route) }
+        }
+    }
+
+    override fun addRoute(a: String?, b: String?, c: String?, d: String?) {
+        // tun_builder_reroute_gw 會以 ("0.0.0.0","0.0.0.0","127.0.0.1","vpnservice-tun") 呼叫
+        val ip = a?.takeIf { it.isNotBlank() } ?: return
+        val prefix = netmaskToPrefix(b)
+        synchronized(tunLock) { engineRoutes.add(CIDRIP(ip, prefix)) }
+    }
+
+    override fun addRoutev6(ip: String?, device: String?) {
+        if (!ip.isNullOrBlank()) {
+            synchronized(tunLock) { engineRoutesV6.add(ip) }
+        }
+    }
+
+    override fun setDomain(domain: String?) {
+        synchronized(tunLock) { searchDomain = domain?.takeIf { it.isNotBlank() } }
+    }
+
+    override fun addHttpProxy(host: String?, port: Int): Boolean = false
+
+    override fun setLocalIP(ip: CIDRIP?) {
+        synchronized(tunLock) { localIp = ip }
+    }
+
+    override fun setLocalIPv6(ip: String?) {
+        synchronized(tunLock) { localIpv6 = ip?.takeIf { it.isNotBlank() } }
+    }
+
+    override fun protectFd(socket: Int): Boolean = protect(socket)
+
+    override fun trigger_sso(url: String?) {
+        Log.i(TAG, "引擎要求 SSO 驗證（VPNGate 不支援）：$url")
+    }
+
+    override fun openTun(): ParcelFileDescriptor {
+        val settings = activeSettings ?: VpnUserSettings()
+        val server = activeServer
+        val builder = Builder()
+            .setSession("VPNGate - ${server?.hostName ?: "OpenVPN"}")
+            .setBlocking(true)
+
+        synchronized(tunLock) {
+            val mtu = when {
+                engineMtu in 1280..1500 -> engineMtu
+                else -> settings.mtuSize.coerceIn(1280, 1450)
+            }
+            builder.setMtu(mtu)
+
+            // 本地位址：優先用伺服器下推的 IP，缺失時退回預設值
+            val v4 = localIp
+            if (v4 != null && v4.ip.isNotBlank()) {
+                builder.addAddress(v4.ip, v4.len.coerceIn(0, 32))
+            } else {
+                builder.addAddress("10.8.0.2", 24)
+            }
+            localIpv6?.let { addr ->
+                val (ip, prefix) = splitAddressPrefix(addr, 64)
+                runCatching { builder.addAddress(ip, prefix) }
+            }
+
+            // 路由：引擎下推的路由；若一條都沒有，退回全域路由
+            if (engineRoutes.isEmpty()) {
+                builder.addRoute("0.0.0.0", 0)
+            } else {
+                engineRoutes.distinctBy { "${it.ip}/${it.len}" }.forEach { route ->
+                    runCatching { builder.addRoute(route.ip, route.len.coerceIn(0, 32)) }
+                }
+            }
+            engineRoutesV6.distinct().forEach { route ->
+                val (ip, prefix) = splitAddressPrefix(route, 0)
+                runCatching { builder.addRoute(ip, prefix) }
+            }
+
+            // DNS：使用者設定優先，其次引擎下推，最後預設值
+            val dnsServers = listOf(settings.primaryDns, settings.secondaryDns)
+                .filter { it.isNotBlank() }
+                .ifEmpty { engineDnsServers.toList() }
+                .ifEmpty {
+                    listOf(BuildConfig.DEFAULT_PRIMARY_DNS, BuildConfig.DEFAULT_SECONDARY_DNS)
+                }
+            dnsServers.distinct().forEach { dns ->
+                runCatching { builder.addDnsServer(dns) }
+            }
+            searchDomain?.let { domain ->
+                runCatching { builder.addSearchDomain(domain) }
+            }
+        }
+
+        // Android 13+ 智慧分流：排除區域網路段，維持內網裝置與本地服務正常直連
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && settings.splitTunnelMode != "global") {
+            val lanPrefixes = listOf(
+                android.net.IpPrefix(java.net.InetAddress.getByName("10.0.0.0"), 8),
+                android.net.IpPrefix(java.net.InetAddress.getByName("172.16.0.0"), 12),
+                android.net.IpPrefix(java.net.InetAddress.getByName("192.168.0.0"), 16),
+                android.net.IpPrefix(java.net.InetAddress.getByName("169.254.0.0"), 16)
+            )
+            lanPrefixes.forEach { builder.excludeRoute(it) }
+            // 若需「中國大陸網段直連 (bypass_cn)」，可在此載入 chnroutes CIDR 清單並呼叫 excludeRoute()
+        }
+
+        if (settings.blockIpv6Leak) {
+            // 以 TUN 承接 IPv6 全域路由，避免 IPv6 流量繞過通道洩漏
+            runCatching { builder.addAddress("fd00:1::2", 64) }
+            runCatching { builder.addRoute("::", 0) }
+        }
+
+        // App 分流（Per-App Split Tunneling）：addAllowedApplication 與 addDisallowedApplication 互斥
+        when (settings.appSplitMode) {
+            "bypass" -> {
+                // 排除本 App 自身以避免 API 拉取形成迴圈
+                runCatching { builder.addDisallowedApplication(packageName) }
+                settings.appSplitPackages.forEach { targetPkg ->
+                    if (targetPkg != packageName) {
+                        runCatching { builder.addDisallowedApplication(targetPkg) }
+                    }
+                }
+            }
+            "include" -> {
+                var addedCount = 0
+                settings.appSplitPackages.forEach { targetPkg ->
+                    if (targetPkg != packageName && runCatching { builder.addAllowedApplication(targetPkg) }.isSuccess) {
+                        addedCount++
+                    }
+                }
+                // 若白名單皆未安裝則改為僅排除自身，避免通道完全無流量
+                if (addedCount == 0) {
+                    runCatching { builder.addDisallowedApplication(packageName) }
+                }
+            }
+            else -> {
+                runCatching { builder.addDisallowedApplication(packageName) }
+            }
+        }
+
+        val pfd = builder.establish()
+            ?: throw IllegalStateException("無法建立 TUN 介面（VPN 權限可能未授予）")
+        tunInterface?.close()
+        tunInterface = pfd
+        return pfd
+    }
+
+    override fun updateStateThread(state: ConnectionState) {
+        val server = activeServer ?: return
+        Log.i(TAG, "OpenVPN 引擎狀態：$state")
+        when (state) {
+            ConnectionState.CONNECTED -> {
+                connectWatchdog?.cancel()
+                TunnelController.updateState(
+                    VpnConnectionState.Connected(server, VpnProtocol.OPENVPN, System.currentTimeMillis())
+                )
+                updateNotification("已連線 (OpenVPN)", "${server.countryLong} · ${server.ip}")
+            }
+            ConnectionState.CONNECTING,
+            ConnectionState.READYFORCONNECT -> {
+                if (TunnelController.state.value !is VpnConnectionState.Connected) {
+                    TunnelController.updateState(
+                        VpnConnectionState.Connecting(server, VpnProtocol.OPENVPN)
+                    )
+                }
+            }
+            ConnectionState.PERMISSION_NOT_GRANTED -> {
+                connectWatchdog?.cancel()
+                TunnelController.updateState(
+                    VpnConnectionState.Error(
+                        message = "VPN 權限未授予，請重新點擊連線並允許系統授權。",
+                        server = server,
+                        protocol = VpnProtocol.OPENVPN
+                    )
+                )
+            }
+            ConnectionState.DISCONNECTING,
+            ConnectionState.DISCONNECTED,
+            ConnectionState.IDLE -> {
+                // 實際清理交給 openvpnStopped()，避免與引擎執行緒競態
+            }
+        }
+    }
+
+    override fun openvpnStopped() {
+        Log.i(TAG, "OpenVPN 引擎已停止")
+        connectWatchdog?.cancel()
+        engine = null
+        engineThread = null
+        runCatching { tunInterface?.close() }
+        tunInterface = null
+        val current = TunnelController.state.value
+        if (current !is VpnConnectionState.Error) {
+            TunnelController.updateState(VpnConnectionState.Disconnected)
+        }
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun resetTunParameters() {
+        synchronized(tunLock) {
+            engineMtu = 0
+            localIp = null
+            localIpv6 = null
+            engineDnsServers.clear()
+            engineRoutes.clear()
+            engineRoutesV6.clear()
+            searchDomain = null
+        }
+    }
+
+    private fun netmaskToPrefix(netmask: String?): Int = when (netmask) {
+        "255.255.255.255" -> 32
+        "255.255.255.0" -> 24
+        "255.255.0.0" -> 16
+        "255.0.0.0" -> 8
+        "0.0.0.0", null, "" -> 0
+        else -> netmask.split('.')
+            .mapNotNull { it.toIntOrNull() }
+            .sumOf { Integer.bitCount(it and 0xFF) }
+            .coerceIn(0, 32)
+    }
+
+    private fun splitAddressPrefix(value: String, defaultPrefix: Int): Pair<String, Int> {
+        val parts = value.split('/', limit = 2)
+        val prefix = parts.getOrNull(1)?.toIntOrNull()?.coerceIn(0, 128) ?: defaultPrefix
+        return parts[0] to prefix
+    }
+
+    // =====================================================================
+    // 其他協定（維持原有行為：L2TP 跳系統設定、SSTP/SoftEther 探測骨架）
+    // =====================================================================
 
     private fun handleL2tpIpsec(server: VpnServer, settings: VpnUserSettings) {
         MultiProtocolManager.writeProtocolProfile(this, VpnProtocol.L2TP_IPSEC, server, settings)
@@ -162,69 +476,21 @@ class VpnGateService : VpnService() {
         stopSelf()
     }
 
-    private fun establishTunInterface(
-        sessionName: String,
-        settings: VpnUserSettings
-    ): ParcelFileDescriptor? {
-        val builder = Builder()
-            .setSession("VPNGate - $sessionName")
-            .setMtu(settings.mtuSize.coerceIn(1280, 1450))
-            .addAddress("10.8.0.2", 24)
-            .addRoute("0.0.0.0", 0)
-            .addDnsServer(settings.primaryDns.ifBlank { BuildConfig.DEFAULT_PRIMARY_DNS })
-            .addDnsServer(settings.secondaryDns.ifBlank { BuildConfig.DEFAULT_SECONDARY_DNS })
-
-        // Android 13+ 智慧分流：排除區域網路段，維持內網裝置與本地服務正常直連
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && settings.splitTunnelMode != "global") {
-            val lanPrefixes = listOf(
-                android.net.IpPrefix(java.net.InetAddress.getByName("10.0.0.0"), 8),
-                android.net.IpPrefix(java.net.InetAddress.getByName("172.16.0.0"), 12),
-                android.net.IpPrefix(java.net.InetAddress.getByName("192.168.0.0"), 16),
-                android.net.IpPrefix(java.net.InetAddress.getByName("169.254.0.0"), 16)
-            )
-            lanPrefixes.forEach { builder.excludeRoute(it) }
-            // 若需「中國大陸網段直連 (bypass_cn)」，可在此載入 chnroutes CIDR 清單並呼叫 excludeRoute()
-        }
-
-        if (settings.blockIpv6Leak) {
-            builder.addAddress("fd00:1::2", 64)
-            builder.addRoute("::", 0)
-        }
-
-        // App 分流（Per-App Split Tunneling）：addAllowedApplication 與 addDisallowedApplication 互斥
-        when (settings.appSplitMode) {
-            "bypass" -> {
-                // 排除本 App 自身以避免 API 拉取形成迴圈
-                runCatching { builder.addDisallowedApplication(packageName) }
-                settings.appSplitPackages.forEach { targetPkg ->
-                    if (targetPkg != packageName) {
-                        runCatching { builder.addDisallowedApplication(targetPkg) }
-                    }
-                }
-            }
-            "include" -> {
-                var addedCount = 0
-                settings.appSplitPackages.forEach { targetPkg ->
-                    if (targetPkg != packageName && runCatching { builder.addAllowedApplication(targetPkg) }.isSuccess) {
-                        addedCount++
-                    }
-                }
-                // 若白名單皆未安裝則改為僅排除自身，避免通道完全無流量
-                if (addedCount == 0) {
-                    runCatching { builder.addDisallowedApplication(packageName) }
-                }
-            }
-        }
-
-        return builder.establish()
-    }
-
     private fun stopTunnel() {
-        runCatching { tunInterface?.close() }
-        tunInterface = null
-        TunnelController.updateState(VpnConnectionState.Disconnected)
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        userDisconnectRequested = true
+        connectWatchdog?.cancel()
+        val currentEngine = engine
+        if (currentEngine != null) {
+            // 引擎停止後會回呼 openvpnStopped() 做最終清理
+            runCatching { currentEngine.stopVPN() }
+            TunnelController.updateState(VpnConnectionState.Disconnected)
+        } else {
+            runCatching { tunInterface?.close() }
+            tunInterface = null
+            TunnelController.updateState(VpnConnectionState.Disconnected)
+            stopForeground(STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -275,6 +541,9 @@ class VpnGateService : VpnService() {
     }
 
     override fun onDestroy() {
+        connectWatchdog?.cancel()
+        engine?.let { runCatching { it.stopVPN() } }
+        engine = null
         serviceScope.cancel()
         runCatching { tunInterface?.close() }
         tunInterface = null
@@ -289,5 +558,7 @@ class VpnGateService : VpnService() {
         const val EXTRA_SERVER_IP = "extra_server_ip"
         const val EXTRA_SERVER_COUNTRY = "extra_server_country"
         private const val NOTIFICATION_ID = 1001
+        private const val CONNECT_TIMEOUT_MS = 45_000L
+        private const val TAG = "VpnGateService"
     }
 }

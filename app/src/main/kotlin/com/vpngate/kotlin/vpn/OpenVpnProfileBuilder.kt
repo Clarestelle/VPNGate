@@ -31,6 +31,27 @@ object OpenVpnProfileBuilder {
         return target
     }
 
+    /**
+     * 產生餵給內嵌 OpenVPN3 引擎的設定字串。
+     * 注意：不要經過函式庫的 OpenVPNConfigParser（缺 <tls-crypt> 區塊會 crash，
+     * VPNGate 設定正好沒有），原始設定文字直接交給 OpenVPNThreadv3。
+     */
+    fun buildEngineConfig(server: VpnServer, settings: VpnUserSettings): String {
+        // OpenVPN3 拒絕 CBC 作為資料通道 cipher；VPNGate 設定多為 AES-128-CBC，
+        // 移除舊 cipher 宣告，改以 GCM/CHACHA 協商，CBC 僅作 fallback。
+        val sanitized = server.decodedOvpnConfig.lineSequence()
+            .filterNot { line ->
+                val key = line.trim().substringBefore(' ').substringBefore('\t').lowercase()
+                key in setOf("cipher", "data-ciphers", "data-ciphers-fallback", "keysize", "connect-retry")
+            }
+            .joinToString("\n")
+        val patched = applyClientOverrides(sanitized, settings)
+        return patched.replace(
+            "data-ciphers AES-256-GCM:AES-128-GCM:AES-128-CBC",
+            "data-ciphers AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305\ndata-ciphers-fallback AES-128-CBC"
+        )
+    }
+
     private fun applyClientOverrides(rawConfig: String, settings: VpnUserSettings): String {
         val safeMtu = settings.mtuSize.coerceIn(1280, 1450)
         val extras = buildString {

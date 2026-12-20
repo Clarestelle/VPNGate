@@ -1,6 +1,6 @@
-# VPNGate 節點 (純 Kotlin Android 專案 · 四大協定完整版)
+# VPNGate 節點 (純 Kotlin Android 專案 · 內嵌 OpenVPN 引擎)
 
-本專案採用 **100% Kotlin + Jetpack Compose + Material 3 + Coroutines + StateFlow + DataStore + OkHttp + Android VpnService** 架構開發，完整支援 VPNGate 官方四大協定：**OpenVPN**、**L2TP / IPsec**、**MS-SSTP** 與 **SoftEther VPN**，無任何 Java 檔案。
+本專案採用 **100% Kotlin + Jetpack Compose + Material 3 + Coroutines + StateFlow + DataStore + OkHttp + Android VpnService** 架構開發，內嵌 **OpenVPN3 引擎**（io.github.tim06:openvpn，ics-openvpn fork）可一鍵連線 VPNGate 節點；**L2TP / IPsec** 透過系統設定、**MS-SSTP** 與 **SoftEther VPN** 目前為握手探測＋設定檔匯出（尚無封包轉發）。無任何 Java 檔案。
 
 ## 專案規格
 - **Application ID / Package**: `com.vpngate.kotlin`
@@ -37,7 +37,7 @@
 4. 連接 Android 實機或模擬器，點擊 **Run** 即可安裝並瀏覽即時 VPNGate 官方節點清單。
 
 ## 重要：四大協定實機連線方式
-- **OpenVPN**：匯出 `.ovpn` 搭配 OpenVPN Connect / for Android，或將 `ics-openvpn` AAR 放入 `app/libs/` 接回 `TunnelController.kt`。
+- **OpenVPN**：已內嵌 OpenVPN3 引擎，點選節點即可一鍵連線（首次需允許系統 VPN 授權）；`VpnGateService` 實作引擎的 `IOpenVPNService` 回呼，合併 App 分流、區網直連與 IPv6 防洩漏設定建立 TUN。仍可匯出 `.ovpn` 給外部用戶端使用。
 - **L2TP / IPsec**：Android 8–11 可一鍵複製 PSK (`vpn`) 與帳密並跳轉系統 VPN 設定（`Settings.ACTION_VPN_SETTINGS`）；Android 12+ 系統已移除原生 L2TP，建議改用其餘三種協定。
 - **MS-SSTP**：內建 `SstpTunnelClient.kt` 支援 TLS 443 握手探測與 `SSTP_DUPLEX_POST` 通道骨架，並可匯出 `.pbk` 設定檔供客戶端使用。
 - **SoftEther VPN**：內建 `SoftEtherSslClient.kt` 支援多埠（443 → 992 → 5555）SSL-VPN 連線探測與 `POST /vpnsvc/connect.cgi` 握手骨架，並可匯出標準 `.vpn` 設定檔。
@@ -46,3 +46,12 @@
 - `android:usesCleartextTraffic="false"` 強制 HTTPS，`android:allowBackup="false"` 防止快取外洩。
 - `VpnGateService` 設定 `android:exported="false"` 並限定 `android.permission.BIND_VPN_SERVICE`。
 - 所有設定檔（`.ovpn` / `.pbk` / `.vpn` / `_l2tp.txt`）寫入前均嚴格清理檔名並限制於 `cacheDir/ovpn/` 與 `cacheDir/profiles/`，阻擋路徑穿越。
+
+## 簽名與 CI 建置
+- debug 與 release **共用同一組正式簽名**（不用預設 debug key），keystore 與密碼一律由環境變數注入，程式碼中不含任何密鑰。
+- GitHub Actions（`.github/workflows/build.yml`）使用 JDK 17 建置 debug 與 release APK 並上傳 artifact。簽名透過 GitHub Secrets 設定：`KEYSTORE_BASE64`（keystore 檔案的 base64）、`KEYSTORE_PASSWORD`、`KEY_ALIAS`、`KEY_PASSWORD`；CI 會將 `KEYSTORE_BASE64` 解碼為檔案並以 `KEYSTORE_PATH` 傳入 Gradle。
+- 本機或 CI 未設定上述環境變數時，debug 退回預設 debug 簽名、release 不簽名，建置不會失敗；有設定時兩者都用正式簽名，可互相覆蓋安裝。
+- 注意：repo 目前只有 `gradle/wrapper/gradle-wrapper.properties`，尚缺 `gradle-wrapper.jar` 與 `gradlew` 腳本，CI 暫以 `gradle/actions/setup-gradle` 提供 Gradle；補上 wrapper 後可改用 `./gradlew`。
+
+## 授權
+本專案以 **GNU General Public License v2.0 (GPLv2)** 授權，完整條文見 `LICENSE`；第三方元件（ics-openvpn / OpenVPN3 等）聲明見 `THIRD_PARTY_NOTICES.md`。本專案為非官方 VPNGate 用戶端，與 VPNGate 官方無關。

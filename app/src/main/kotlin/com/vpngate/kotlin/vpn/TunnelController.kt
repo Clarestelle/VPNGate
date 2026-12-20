@@ -47,8 +47,8 @@ object TunnelController {
     }
 
     /**
-     * 整合 ics-openvpn / openvpn3 AAR 時，將此回傳值改為 true，
-     * 並於 VpnGateService.connectOpenVpn() 啟動原生引擎。
+     * 已內嵌 OpenVPN3 引擎（io.github.tim06:openvpn），
+     * 由 VpnGateService 實作 IOpenVPNService 回呼並啟動原生引擎。
      */
-    fun hasEmbeddedOpenVpnEngine(): Boolean = false
+    fun hasEmbeddedOpenVpnEngine(): Boolean = true
 }

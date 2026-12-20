@@ -31,7 +31,7 @@ class VpnGateApi(
                 customMirrorUrl.trim(),
                 BuildConfig.DEFAULT_MIRROR_FEED_URL.trim(),
                 BuildConfig.VPNGATE_FEED_URL.trim()
-            ).filter { isSafeHttpsUrl(it) }.distinct()
+            ).filter { isSafeHttpsUrl(it) }.distinct() + BUILTIN_MIRRORS
 
             var lastError: Throwable? = null
             for (url in candidates) {
@@ -82,5 +82,15 @@ class VpnGateApi(
 
     companion object {
         private const val MAX_CSV_BYTES = 15L * 1024L * 1024L
+
+        // www.vpngate.net is unreachable from some networks (connection
+        // timeouts). These public HTTPS mirrors republish the official CSV
+        // feed roughly every 30 minutes; try them after the official source.
+        private val BUILTIN_MIRRORS = listOf(
+            "https://cdn.jsdelivr.net/gh/GeorgeXie2333/vpngate-list-mirror@latest/data/vpngate.csv",
+            "https://fastly.jsdelivr.net/gh/GeorgeXie2333/vpngate-list-mirror@latest/data/vpngate.csv",
+            "https://gcore.jsdelivr.net/gh/GeorgeXie2333/vpngate-list-mirror@latest/data/vpngate.csv",
+            "https://raw.githubusercontent.com/GeorgeXie2333/vpngate-list-mirror/main/data/vpngate.csv"
+        )
     }
 }

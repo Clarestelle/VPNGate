@@ -130,7 +130,7 @@ class VpnViewModel(
             errorMessage.value = null
             repository.loadServers(forceRefresh = force)
                 .onSuccess { list -> allServers.value = list }
-                .onFailure { err -> errorMessage.value = err.message ?: "無法載入 VPNGate 節點清單" }
+                .onFailure { errorMessage.value = "無法連線取得節點清單（官方與鏡像來源皆逾時或失敗）。請檢查網路後重試，或在設定中填入自訂鏡像網址。" }
             isLoading.value = false
         }
     }

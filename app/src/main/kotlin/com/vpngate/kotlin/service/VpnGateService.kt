@@ -321,13 +321,14 @@ class VpnGateService : VpnService(), IOpenVPNService {
                 runCatching { builder.addAddress(ip, prefix) }
             }
 
-            // 路由：引擎下推的路由；若一條都沒有，退回全域路由
-            if (engineRoutes.isEmpty()) {
+            // 路由：引擎下推的路由；無預設路由時補 0.0.0.0/0，
+            // 避免部分流量直連洩漏（splitTunnelMode=global 時全域）
+            val routes = engineRoutes.distinctBy { "${it.ip}/${it.len}" }
+            routes.forEach { route ->
+                runCatching { builder.addRoute(route.ip, route.len.coerceIn(0, 32)) }
+            }
+            if (routes.none { it.len == 0 }) {
                 builder.addRoute("0.0.0.0", 0)
-            } else {
-                engineRoutes.distinctBy { "${it.ip}/${it.len}" }.forEach { route ->
-                    runCatching { builder.addRoute(route.ip, route.len.coerceIn(0, 32)) }
-                }
             }
             engineRoutesV6.distinct().forEach { route ->
                 val (ip, prefix) = splitAddressPrefix(route, 0)
@@ -335,9 +336,9 @@ class VpnGateService : VpnService(), IOpenVPNService {
             }
 
             // DNS：使用者設定優先，其次引擎下推，最後預設值
-            val dnsServers = listOf(settings.primaryDns, settings.secondaryDns)
+            val dnsServers = (listOf(settings.primaryDns, settings.secondaryDns) +
+                engineDnsServers.toList())
                 .filter { it.isNotBlank() }
-                .ifEmpty { engineDnsServers.toList() }
                 .ifEmpty {
                     listOf(BuildConfig.DEFAULT_PRIMARY_DNS, BuildConfig.DEFAULT_SECONDARY_DNS)
                 }

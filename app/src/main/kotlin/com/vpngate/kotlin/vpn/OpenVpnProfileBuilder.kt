@@ -78,7 +78,7 @@ object OpenVpnProfileBuilder {
             }
             if (settings.autoReconnect) {
                 appendLine("keepalive 10 120")
-                appendLine("resolv-retry infinite")
+                appendLine("resolv-retry 3")
             }
         }
         return rawConfig.trimEnd() + "\n" + extras

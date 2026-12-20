@@ -32,6 +32,7 @@ class SstpTunnelClient(
             runCatching {
                 val targetHost = profile.serverHost.ifBlank { profile.ipFallback }
                 val rawSocket = Socket()
+                try {
                 protectSocket(rawSocket)
                 rawSocket.connect(InetSocketAddress(targetHost, profile.port), CONNECT_TIMEOUT_MS)
                 rawSocket.soTimeout = READ_TIMEOUT_MS
@@ -75,6 +76,9 @@ class SstpTunnelClient(
                     statusLine = statusLine.ifBlank { "無 HTTP 回應" },
                     correlationId = correlationId
                 )
+                } finally {
+                    runCatching { rawSocket.close() }
+                }
             }
         }
 

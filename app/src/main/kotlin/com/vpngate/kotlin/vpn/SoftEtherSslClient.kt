@@ -35,6 +35,7 @@ class SoftEtherSslClient(
             for (port in profile.ports) {
                 val attempt = runCatching {
                     val rawSocket = Socket()
+                try {
                     protectSocket(rawSocket)
                     rawSocket.connect(InetSocketAddress(targetHost, port), CONNECT_TIMEOUT_MS)
                     rawSocket.soTimeout = READ_TIMEOUT_MS
@@ -81,6 +82,9 @@ class SoftEtherSslClient(
                         hub = profile.virtualHub,
                         statusLine = statusLine.ifBlank { "SSL 握手成功" }
                     )
+                } finally {
+                    runCatching { rawSocket.close() }
+                }
                 }
 
                 if (attempt.isSuccess) return@withContext attempt

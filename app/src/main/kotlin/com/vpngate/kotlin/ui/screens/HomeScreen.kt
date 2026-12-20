@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.vpngate.kotlin.data.model.SortOption
+import com.vpngate.kotlin.data.model.TransportFilter
 import com.vpngate.kotlin.data.model.VpnConnectionState
 import com.vpngate.kotlin.data.model.VpnServer
 import com.vpngate.kotlin.ui.viewmodel.VpnUiState
@@ -52,6 +53,7 @@ fun HomeScreen(
     onSearchChange: (String) -> Unit,
     onCountryChange: (String) -> Unit,
     onSortChange: (SortOption) -> Unit,
+    onTransportChange: (TransportFilter) -> Unit,
     onFavoritesOnlyToggle: () -> Unit,
     onToggleFavorite: (String) -> Unit,
     onRefresh: () -> Unit,
@@ -126,6 +128,13 @@ fun HomeScreen(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                items(TransportFilter.entries) { filter ->
+                    FilterChip(
+                        selected = state.transportFilter == filter,
+                        onClick = { onTransportChange(filter) },
+                        label = { Text(filter.label) }
+                    )
+                }
                 items(SortOption.entries) { option ->
                     FilterChip(
                         selected = state.sortOption == option,
@@ -235,7 +244,7 @@ private fun ServerRow(
                 fontWeight = FontWeight.Medium
             )
             Text(
-                text = "${server.ip} · OVPN / L2TP / SSTP / SE",
+                text = "${server.ip} · OVPN ${server.summary.proto} ${server.summary.remotePort ?: ""} · L2TP / SSTP / SE",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 fontFamily = FontFamily.Monospace

@@ -134,6 +134,18 @@ sealed interface VpnConnectionState {
     ) : VpnConnectionState
 }
 
+enum class TransportFilter(val label: String) {
+    ALL("全部傳輸"),
+    UDP("UDP"),
+    TCP("TCP");
+
+    fun matches(proto: String): Boolean = when (this) {
+        ALL -> true
+        UDP -> proto.startsWith("UDP")
+        TCP -> proto.startsWith("TCP")
+    }
+}
+
 enum class SortOption(val label: String) {
     SCORE("評分優先"),
     SPEED("速度最快"),

@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.vpngate.kotlin.data.local.VpnUserSettings
 import com.vpngate.kotlin.data.model.SortOption
+import com.vpngate.kotlin.data.model.TransportFilter
 import com.vpngate.kotlin.data.model.VpnConnectionState
 import android.content.Context
 import com.vpngate.kotlin.data.model.VpnProtocol
@@ -27,6 +28,7 @@ data class VpnUiState(
     val searchQuery: String = "",
     val selectedCountry: String = "ALL",
     val sortOption: SortOption = SortOption.SCORE,
+    val transportFilter: TransportFilter = TransportFilter.ALL,
     val favoritesOnly: Boolean = false,
     val favoriteIds: Set<String> = emptySet(),
     val selectedServer: VpnServer? = null,
@@ -44,6 +46,7 @@ class VpnViewModel(
     private val searchQuery = MutableStateFlow("")
     private val selectedCountry = MutableStateFlow("ALL")
     private val sortOption = MutableStateFlow(SortOption.SCORE)
+    private val transportFilter = MutableStateFlow(TransportFilter.ALL)
     private val favoritesOnly = MutableStateFlow(false)
     private val selectedServer = MutableStateFlow<VpnServer?>(null)
 
@@ -51,9 +54,10 @@ class VpnViewModel(
         searchQuery,
         selectedCountry,
         sortOption,
-        favoritesOnly
-    ) { query, country, sort, favOnly ->
-        FilterParams(query, country, sort, favOnly)
+        favoritesOnly,
+        transportFilter
+    ) { query, country, sort, favOnly, transport ->
+        FilterParams(query, country, sort, favOnly, transport)
     }
 
     val uiState: StateFlow<VpnUiState> = combine(
@@ -83,6 +87,7 @@ class VpnViewModel(
 
         val filtered = servers.asSequence()
             .filter { !filters.favOnly || it.id in favorites }
+            .filter { filters.transport.matches(it.summary.proto) }
             .filter { filters.country == "ALL" || it.countryShort == filters.country }
             .filter {
                 query.isEmpty() ||
@@ -110,6 +115,7 @@ class VpnViewModel(
             searchQuery = filters.query,
             selectedCountry = filters.country,
             sortOption = filters.sort,
+            transportFilter = filters.transport,
             favoritesOnly = filters.favOnly,
             favoriteIds = favorites,
             selectedServer = selected,
@@ -140,12 +146,17 @@ class VpnViewModel(
     fun onSearchChange(value: String) { searchQuery.value = value }
     fun onCountryChange(code: String) { selectedCountry.value = code }
     fun onSortChange(option: SortOption) { sortOption.value = option }
+    fun onTransportChange(filter: TransportFilter) { transportFilter.value = filter }
     fun onFavoritesOnlyToggle() { favoritesOnly.value = !favoritesOnly.value }
     fun onSelectServer(server: VpnServer?) { selectedServer.value = server }
 
     /** 連線指定節點；失敗時自動切換下一個（同國家優先，依評分排序）。 */
     fun connect(context: Context, server: VpnServer, protocol: VpnProtocol) {
-        val pool = allServers.value.filter { it.id != server.id }
+        val pool = allServers.value.filter {
+            it.id != server.id &&
+                (protocol != VpnProtocol.OPENVPN ||
+                    it.summary.proto.startsWith(server.summary.proto.take(3)))
+        }
         val candidates = pool.filter { it.countryShort == server.countryShort }
             .sortedByDescending { it.score } +
             pool.filter { it.countryShort != server.countryShort }
@@ -169,7 +180,8 @@ class VpnViewModel(
         val query: String,
         val country: String,
         val sort: SortOption,
-        val favOnly: Boolean
+        val favOnly: Boolean,
+        val transport: TransportFilter
     )
 
     class Factory(private val repository: VpnRepository) : ViewModelProvider.Factory {

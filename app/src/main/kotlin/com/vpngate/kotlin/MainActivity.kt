@@ -108,6 +108,7 @@ class MainActivity : ComponentActivity() {
                             onSearchChange = viewModel::onSearchChange,
                             onCountryChange = viewModel::onCountryChange,
                             onSortChange = viewModel::onSortChange,
+                            onTransportChange = viewModel::onTransportChange,
                             onFavoritesOnlyToggle = viewModel::onFavoritesOnlyToggle,
                             onToggleFavorite = viewModel::toggleFavorite,
                             onRefresh = { viewModel.refresh(force = true) },

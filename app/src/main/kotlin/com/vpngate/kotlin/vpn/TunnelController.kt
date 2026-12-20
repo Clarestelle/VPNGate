@@ -98,7 +98,7 @@ object TunnelController {
         val intent = Intent(context, VpnGateService::class.java).apply {
             action = VpnGateService.ACTION_DISCONNECT
         }
-        context.startService(intent)
+        runCatching { context.startService(intent) }
     }
 
     /**

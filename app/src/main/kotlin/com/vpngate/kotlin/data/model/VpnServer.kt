@@ -242,8 +242,9 @@ object VpnGateCsvParser {
             val pingRaw = cols[3].trim()
             val pingMs = if (pingRaw == "-" || pingRaw.isEmpty()) null else pingRaw.toIntOrNull()
 
+            val summary = parseOvpnSummary(decoded)
             results += VpnServer(
-                id = "${hostName}-${ip}",
+                id = "${hostName}-${ip}-${summary.proto}-${summary.remotePort ?: 0}",
                 hostName = hostName,
                 ip = ip,
                 score = cols[2].trim().toLongOrNull() ?: 0L,
@@ -260,7 +261,7 @@ object VpnGateCsvParser {
                 message = cols[13].trim(),
                 openVpnConfigBase64 = base64,
                 decodedOvpnConfig = decoded,
-                summary = parseOvpnSummary(decoded)
+                summary = summary
             )
         }
 

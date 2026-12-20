@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">VPNGate 節點</string>
+    <string name="app_name">VPNGate</string>
     <string name="vpn_channel_name">VPN 連線狀態</string>
     <string name="vpn_channel_desc">顯示目前 VPNGate 通道連線進度與中斷操作</string>
 </resources>

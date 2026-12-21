@@ -12,8 +12,10 @@ android {
         applicationId = "com.vpngate.kotlin"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2.0"
+        // 每次 CI 建置自動疊加內部版本號（GitHub run number）
+        val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 0
+        versionCode = 1000 + buildNumber
+        versionName = "1.2.0.$buildNumber"
 
         vectorDrawables {
             useSupportLibrary = true

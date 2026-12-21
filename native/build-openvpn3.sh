@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 從官方 OpenVPN3 源碼編譯 Android native 引擎（CI 使用）
 set -euo pipefail
-OPENVPN3_TAG="${OPENVPN3_TAG:-v3.12}"
+OPENVPN3_TAG="${OPENVPN3_TAG:-release/3.9}"
 ABI="${ABI:-arm64-v8a}"
 case "$ABI" in
   arm64-v8a) TRIPLET="arm64-android" ;;

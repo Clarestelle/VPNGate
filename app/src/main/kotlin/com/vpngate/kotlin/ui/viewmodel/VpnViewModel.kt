@@ -241,7 +241,8 @@ class VpnViewModel(
         viewModelScope.launch {
             isProbing.value = true
             try {
-            val semaphore = Semaphore(12)
+            // 低併發探測，避免觸發路由器防護/擠斷同網路其他設備的 VPN
+            val semaphore = Semaphore(4)
             val results = batch.map { server ->
                 async(kotlinx.coroutines.Dispatchers.IO) {
                     semaphore.withPermit {

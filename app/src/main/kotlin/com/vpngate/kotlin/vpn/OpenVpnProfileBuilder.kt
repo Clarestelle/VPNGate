@@ -81,11 +81,6 @@ object OpenVpnProfileBuilder {
             ) {
                 appendLine("tcp-nodelay")
             }
-            appendLine("dhcp-option DNS ${settings.primaryDns}")
-            appendLine("dhcp-option DNS ${settings.secondaryDns}")
-            if (settings.blockIpv6Leak) {
-                appendLine("block-ipv6")
-            }
             if (settings.autoReconnect) {
                 appendLine("keepalive 10 120")
                 appendLine("resolv-retry 3")

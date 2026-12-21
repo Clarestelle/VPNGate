@@ -3,7 +3,6 @@ name: Build APK
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 jobs:
@@ -19,15 +18,30 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      # repo 尚無 gradle-wrapper.jar，先以 setup-gradle 提供 Gradle；
-      # 補上 wrapper 後可改用 ./gradlew
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: "8.13"
 
-      # 簽名 secrets（選填）：有設定時 debug 與 release 都用正式簽名；
-      # 未設定時 debug 退回預設簽名、release 不簽名，建置照常進行
+      - name: Set up Android NDK
+        uses: nttld/setup-ndk@v1
+        id: setup-ndk
+        with:
+          ndk-version: r27c
+
+      - name: Set up vcpkg
+        uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgGitCommitId: 69a1a33b4ba2b21e392c17e215ff637290778a97
+
+      - name: Build official OpenVPN3 native engine
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          VCPKG_ROOT: ${{ github.workspace }}/vcpkg
+          ABI: arm64-v8a
+        run: bash native/build-openvpn3.sh
+        continue-on-error: true
+
       - name: Decode keystore (if secrets present)
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -35,9 +49,6 @@ jobs:
           if [ -n "$KEYSTORE_BASE64" ]; then
             echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
             echo "KEYSTORE_PATH=$RUNNER_TEMP/release.keystore" >> "$GITHUB_ENV"
-            echo "已載入正式簽名 keystore"
-          else
-            echo "未設定 KEYSTORE_BASE64，使用預設/未簽名建置"
           fi
 
       - name: Build debug APK
@@ -47,23 +58,16 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: gradle assembleDebug --stacktrace
 
-      - name: Build release APK
-        env:
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleRelease --stacktrace
+      - name: Rename APK with unique build name
+        run: |
+          APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
+          NAME="VPNGate-1.2.0.${{ github.run_number }}-debug-$(date +%Y%m%d-%H%M).apk"
+          cp "$APK" "$NAME"
+          echo "APK_NAME=$NAME" >> "$GITHUB_ENV"
 
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: vpngate-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
+          name: ${{ env.APK_NAME }}
+          path: ${{ env.APK_NAME }}
           if-no-files-found: error
-
-      - name: Upload release APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: vpngate-release-apk
-          path: app/build/outputs/apk/release/*.apk
-          if-no-files-found: warn

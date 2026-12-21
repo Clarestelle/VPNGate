@@ -12,9 +12,9 @@ git clone --depth 1 --branch "$OPENVPN3_TAG" https://github.com/OpenVPN/openvpn3
 # vcpkg 依賴（asio/fmt/jsoncpp/lz4/openssl/xxhash）
 "$VCPKG_ROOT/vcpkg" install --triplet "$TRIPLET" --x-manifest-root=openvpn3-src
 cmake -S openvpn3-src -B build-ovpn3 \
-  -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-  -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-26 \
   -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+  -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+  -DANDROID_ABI="$ABI" -DANDROID_PLATFORM=android-26 \
   -DVCPKG_TARGET_TRIPLET="$TRIPLET" \
   -DCMAKE_BUILD_TYPE=Release
 cmake --build build-ovpn3 -j"$(nproc)"
